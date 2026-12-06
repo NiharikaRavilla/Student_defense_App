@@ -1,0 +1,8 @@
+.venv
+.git
+.env
+runtime
+node_modules
+frontend/node_modules
+.pip-cache
+.npm-cache

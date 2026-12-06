@@ -1,0 +1,29 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: student_defense
+      POSTGRES_USER: student_defense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password in .env}
+    volumes: [voice_db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U student_defense -d student_defense]
+      interval: 5s
+      retries: 15
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://student_defense:${POSTGRES_PASSWORD}@db:5432/student_defense
+      LLM_PROVIDER: test
+      STT_PROVIDER: whisper
+      SYNTHETIC_ONLY: "true"
+      AUDIO_STORAGE_PATH: runtime/private-audio
+    volumes:
+      - ./runtime:/app/runtime
+      - ./frontend/dist:/app/frontend/dist:ro
+    ports: [127.0.0.1:8010:8010]
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  voice_db:

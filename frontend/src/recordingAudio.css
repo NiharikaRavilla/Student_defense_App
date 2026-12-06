@@ -1,0 +1,11 @@
+.voice-answer select{display:block;width:100%;margin-top:8px;padding:12px;border:1px solid #cad8ca;border-radius:7px;background:white;color:#294636;font:inherit}
+.voice-answer meter{display:block;width:min(360px,100%);height:18px;margin:18px auto;accent-color:#54854e}
+.voice-answer .audio-review .buttons{margin:14px 0;flex-wrap:wrap}
+.voice-answer .audio-review a{font-size:12px;color:#4e7352;text-decoration:underline}
+.voice-answer .mic-check{margin:20px 0;padding:20px;border:1px solid #d6e2cb;border-radius:10px;background:#f6f8f1}
+.voice-answer .mic-check p{font-size:12px;line-height:1.7}
+.voice-answer label.checkbox{display:flex;gap:10px;align-items:center;font-size:12px}
+.voice-answer label.checkbox input{width:auto;margin:0}
+.voice-answer button.danger{background:#a32626;color:#fff;border:2px solid #8b1e1e;font-weight:700;min-height:46px}
+.voice-answer button.danger:hover,.voice-answer button.danger:active{background:#861d1d;color:#fff;border-color:#701717}
+.voice-answer button.danger:focus-visible{background:#a32626;color:#fff;outline:3px solid #6b1515;outline-offset:4px}
