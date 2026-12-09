@@ -34,7 +34,7 @@ def validate_question(question,evidence,competency,valid_competencies,previous):
     anchors=(set(re.findall(r'[a-z0-9-]{3,}',text.lower()))-common)&source_words
     if not anchors:errors.append('no_project_anchor')
     if any(not complete_sentences(lookup[i]['text']) for i in question.source_ids if i in lookup):errors.append('incomplete_source_context')
-    return {'approved':not errors,'errors':errors,'anchor_terms':sorted(anchors),'policy':'question-quality-v2','faculty_validation_required':True}
+    return {'approved':not errors,'errors':errors,'anchor_terms':sorted(anchors),'policy':'question-quality-v2'}
 
 def technical_terms(sentence):
     terms=[]
@@ -89,3 +89,8 @@ def test_question(competency,evidence,action,history):
     for q in candidates(competency,evidence,action):
         if validate_question(q,evidence,competency['id'],{competency['id']},history)['approved']:return q
     raise ValueError('No specific extractive test question is supported by coherent project evidence.')
+
+def test_document_question(evidence,history):
+    """Neutral deterministic prompt for local smoke use; it cannot detect contradictions."""
+    neutral={'id':'method','name':'document analysis','criteria':'document analysis'}
+    return test_question(neutral,evidence,'NEXT_COMPETENCY',history)

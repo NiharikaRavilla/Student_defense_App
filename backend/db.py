@@ -1,6 +1,6 @@
 import os
 from datetime import datetime, timezone
-from sqlalchemy import create_engine, String, ForeignKey, JSON, Text, DateTime, Float, UniqueConstraint
+from sqlalchemy import create_engine, String, ForeignKey, JSON, Text, DateTime, Float
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from pgvector.sqlalchemy import Vector
@@ -15,6 +15,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str]
     role: Mapped[str]
+    email: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
 
 
 class Course(Base):
@@ -83,19 +84,6 @@ class Reflection(Base):
     interview_id: Mapped[str] = mapped_column(ForeignKey('interviews.id'), unique=True)
     text: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
-
-
-class FacultyReview(Base):
-    __tablename__ = 'faculty_reviews'
-    __table_args__ = (UniqueConstraint('interview_id','reviewer_id','revision',name='uq_faculty_review_revision'),)
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    interview_id: Mapped[str] = mapped_column(ForeignKey('interviews.id'), index=True)
-    reviewer_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
-    revision: Mapped[int]
-    payload: Mapped[dict] = mapped_column(JSON)
-    snapshot: Mapped[dict] = mapped_column(JSON)
-    snapshot_sha256: Mapped[str]
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class AuthSession(Base):

@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -41,6 +42,28 @@ class ReflectionInput(BaseModel):
 
 class Question(StrictOutput):
     text: str = Field(min_length=10, max_length=2000)
+    source_ids: list[str] = Field(min_length=1, max_length=5)
+
+
+class SourceQuote(StrictOutput):
+    source_id: str = Field(min_length=1, max_length=100)
+    quote: str = Field(min_length=1, max_length=2000)
+
+
+class DocumentIssue(StrictOutput):
+    id: str = Field(min_length=1, max_length=60)
+    kind: Literal['inconsistency','tension','unresolved_gap']
+    description: str = Field(min_length=10, max_length=1200)
+    quotes: list[SourceQuote] = Field(min_length=1, max_length=5)
+
+
+class DocumentAnalysis(StrictOutput):
+    issues: list[DocumentIssue] = Field(min_length=1, max_length=12)
+
+
+class DocumentProbe(StrictOutput):
+    issue_id: str = Field(min_length=1, max_length=60)
+    text: str = Field(min_length=25, max_length=420)
     source_ids: list[str] = Field(min_length=1, max_length=5)
 
 

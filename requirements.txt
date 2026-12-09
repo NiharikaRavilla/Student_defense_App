@@ -32,6 +32,7 @@ networkx==3.6.1
 numpy==2.4.6
 onnxruntime==1.32.0
 openai==3.51.0
+PyJWT[crypto]>=2.8,<3
 opentelemetry-api==1.45.2
 orjson==3.13.0
 ormsgpack==1.13.1

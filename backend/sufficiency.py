@@ -98,8 +98,6 @@ def review_question(provider, question, evidence):
         try:
             output = provider.review_grounding(question,evidence).model_dump()
             verify_quotes(output,evidence)
-            if output['supported'] and not output.get('quotes'):
-                raise ValueError('A supported question requires an exact evidence quotation.')
             return {**output,'policy':'openai_grounding_review','independently_verified':False}
         except Exception:
             return {'supported':False,'rationale':'Grounding review failed closed.','policy':'openai_grounding_review','quotes':[],'independently_verified':False}
@@ -112,5 +110,5 @@ def review_question(provider, question, evidence):
                     supported=True
                     quotes=[{'source_id':e['id'],'quote':complete_sentences(e['text'])[0]} for e in evidence if e['id'] in q.source_ids]
                     break
-    return {'supported':supported,'rationale':'Checked an extractive test question against complete supplied sentences; faculty must judge educational quality.',
+    return {'supported':supported,'rationale':'Deterministic test adapter checks extractive source support only; it does not assess educational quality.',
             'policy':'extractive_test_grounding_v2','quotes':quotes,'independently_verified':False}

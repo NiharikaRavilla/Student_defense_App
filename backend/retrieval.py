@@ -192,6 +192,24 @@ class RetrievalPipeline:
                 if len(result)>=24:break
             return result
 
+    def document_evidence(self,project_id,artifact_id):
+        """Return coherent passages from the selected report in document order."""
+        with self.Session() as db:
+            artifact=db.get(Artifact,artifact_id)
+            if not artifact or artifact.project_id!=project_id:
+                raise HTTPException(404,'Report not found in this project.')
+            chunks=db.scalars(select(Chunk).where(
+                Chunk.project_id==project_id,Chunk.artifact_id==artifact_id
+            )).all()
+            chunks.sort(key=lambda c:(c.details or {}).get('chunk_index',0))
+            result=[]
+            for chunk in chunks:
+                norm=(chunk.details or {}).get('normalization') or normalize_source(chunk.text)
+                if not norm['text'].strip():
+                    continue
+                result.append({'id':chunk.id,'source':chunk.source,'text':norm['text']})
+            return result
+
     def diagnostics(self, project_id):
         with self.Session() as db:
             chunks = db.scalars(select(Chunk).where(Chunk.project_id == project_id)).all()

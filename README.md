@@ -19,39 +19,27 @@ This is a separate application at `D:\OPT_Project\AI Interviewer\Student_Defense
 
 ## Start on this workspace
 
-Dependencies, the built client, a local `base.en` Whisper model and a completed fixture demonstration are prepared.
+After the one-time frontend build and local `base.en` Whisper model download, Docker Compose runs the app and PostgreSQL. Audio stays in the private local `runtime` folder.
 
 ```powershell
 cd 'D:\OPT_Project\AI Interviewer\Student_Defense_App'
 .\start.cmd
 ```
 
-Open **http://127.0.0.1:8010**. Keep the terminal open; Ctrl+C stops it. The original application can run independently on port 8000.
+Open **http://127.0.0.1:8010**. Keep the terminal open; Ctrl+C stops the Compose stack. The original application can run independently on port 8000.
 
 ### First-time student accounts
-
-Select **First time here? Create student account**, enter your **ASU ID** as the username, choose a password and confirm it. Registration signs you in and creates a private project submission using the course's assignment rubric. Subsequent visits use **Sign in** with that same ASU ID and password. Both numeric IDs and ASURITE-style usernames are accepted; surrounding whitespace and letter case are normalized. Passwords are chosen by the student and stored as salted scrypt hashes. Existing IDs cannot be registered again or have their password overwritten through registration. Registration always creates a student role; faculty credentials remain separately provisioned.
-
-This is local authentication, **not ASU SSO or verification of ASU identity**. The synthetic-data collection gate remains in place. Do not use your ASU institutional password for this separate application. The demo accounts below remain available for demonstrations.
-
-Synthetic accounts (local development only):
-
-| Role | Username | Password |
-|---|---|---|
-| Student | `student` | `StudentDemo!2026` |
-| Faculty | `instructor` | `FacultyDemo!2026` |
-
-Passwords are scrypt-hashed in the new database and sessions use expiring HttpOnly SameSite cookies. `.env` can set different initial passwords **before the first launch**; changing environment variables does not rotate existing credentials. Default credentials are public synthetic accounts, not suitable for a classroom deployment. Login attempts are rate limited in this single-process MVP.
+In local mode, the app opens on the consent page. Enter a student ID and email, then accept the notice to continue. The student ID remains the application record key; the email is stored separately. Local identity entry does not verify either value, so only use this local setup in a trusted environment. Password sign-in and registration are disabled in local identity mode.
 
 ## Show the voice workflow
 
-1. Sign in as student and accept the synthetic-data/recording notice.
+1. Enter a student ID and email on the consent page, then accept the notice. Use synthetic project material.
 2. Open **NLP project defense · synthetic assignment**. Upload `examples/synthetic_nlp_report.md`. Wait for indexing.
 3. Select **Begin / resume voice defense**. Read the displayed question and listen. If autoplay is blocked, select **Replay Question**. Mute is available; readable question text is always present.
 4. Select **Start Recording** and explicitly allow microphone access. Answer verbally. Question speech is cancelled and allowed to settle before recording starts.
 5. Select **Stop Recording**. Listen to the preview, optionally retake, then select **Submit Audio Answer**. No written interview answer is requested or accepted.
 6. Wait for transcription/evaluation. Complete all six spoken answers. Questions use only the selected report. Leaving early keeps submitted answers available through Resume; closing the browser does not complete the assessment.
-7. Sign out; sign in as faculty. Open the session record. Play each original recording and review its transcript and expandable provisional evaluation/grounding/decision context. Add transcription-error or evaluator-disagreement flags.
+7. Sign out to return to the consent page. Re-enter the same student ID and email to reopen that student's workspace and saved sessions.
 
 If processing fails, the audio remains saved. Reload/open the session and select **Retry saved audio processing**. Once transcribed, retries reuse the original saved transcript. The student can flag transcription errors for faculty rather than rewriting the assessment answer. Recording drafts not submitted are intentionally browser-memory only and are lost on refresh.
 
@@ -65,19 +53,17 @@ If processing fails, the audio remains saved. Reload/open the session and select
 
 ## Fresh installation
 
-Python 3.11+, Node 22+, a microphone, and an up-to-date browser are required. Microphone capture works on localhost; use **HTTPS** anywhere else.
+Docker Desktop, Node/npm, a microphone, and an up-to-date browser are required to run the local Compose setup. Python 3.11+ is only needed for host-side development tools and tests. Microphone capture works on localhost; use **HTTPS** anywhere else.
 
 ```powershell
 cd 'D:\OPT_Project\AI Interviewer\Student_Defense_App'
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements-voice.txt
 Copy-Item .env.example .env
-.\.venv\Scripts\python scripts/download_model.py
-.\.venv\Scripts\python -m alembic upgrade head
 cd frontend
 npm.cmd ci
 npm.cmd run build
 cd ..
+docker compose build app
+docker compose run --rm app python scripts/download_model.py
 .\start.cmd
 ```
 
@@ -87,9 +73,9 @@ For development, `npm.cmd run dev` in `frontend` serves port 5174 and proxies th
 
 ## PostgreSQL and private audio
 
-PostgreSQL + pgvector is the deployment database. SQLite in `runtime/student-defense.db` is an isolated convenience for a local demonstration. The copied base migrations plus `004_voice` cover credentials, consent, voice turns, and access events. PostgreSQL databases must have a dedicated name starting with `student_defense`; paths into the original `Code` directory are rejected by startup/migration guards.
+The local Compose setup runs PostgreSQL + pgvector in Docker with a named persistent volume. The app container runs the Alembic migrations at startup and stores recordings under the host-mounted, Git-ignored `runtime/private-audio` folder. The database service is only exposed on the private Compose network. The migration chain includes the original schema, voice records, and the optional user email field; the student ID remains the user primary key. PostgreSQL databases must have a dedicated name starting with `student_defense`; paths into the original `Code` directory are rejected by startup/migration guards.
 
-To run the PostgreSQL configuration, set a URL-safe `POSTGRES_PASSWORD` in this app's `.env`, build the frontend/download the model as above, and run `docker compose up --build`. It uses a **new named volume** and mounts only this app's runtime/client. Docker PostgreSQL runtime verification is still pending; SQLite migrations and model/schema drift checks pass.
+The local `.env.example` contains a local-only PostgreSQL password. Change it if other people can access the machine. `start.cmd` builds and runs the local Compose stack after the frontend and Whisper model setup above. The named database volume and host audio/model files persist when containers stop; removing the volume deletes the PostgreSQL data.
 
 Raw audio is **not stored in database rows**. `PrivateLocalStore` implements the storage adapter protocol with generated keys under `runtime/private-audio`; there is no public static mount. Only authorized owners and course faculty can stream recordings. Browser cookies authorize protected audio requests. Audio reads, transcript reads, consent, evaluation, flags and deletion create access events. Restrict the runtime directory using your OS account/NTFS permissions; the app uses restrictive POSIX modes where supported. This is not a substitute for institutionally reviewed encrypted storage, key management and production identity.
 

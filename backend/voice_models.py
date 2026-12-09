@@ -39,6 +39,8 @@ class VoiceTurn(Base):
     error_code: Mapped[str]=mapped_column(default='')
     result: Mapped[dict]=mapped_column(JSON,default=dict)
     playback: Mapped[dict]=mapped_column(JSON,default=dict)
+    # Older PostgreSQL databases still require this legacy column. Keep it empty;
+    # faculty review behavior and API exposure have been removed.
     review_flags: Mapped[list]=mapped_column(JSON,default=list)
 
 
