@@ -20,6 +20,9 @@ from .providers import provider
 from .engine import InterviewEngine
 from .retrieval import RetrievalPipeline, validate_embedding
 from .interview_trace import capture_calls
+from .file_records import store_project_document
+from .file_records import migrate_conversation_user_id
+from .identity_migration import migrate_legacy_cognito_users
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 logger = logging.getLogger('align')
@@ -56,6 +59,9 @@ def create_app(database_url=None, llm_override=None):
             with engine.begin() as connection:
                 connection.execute(text('CREATE EXTENSION IF NOT EXISTS vector'))
         Base.metadata.create_all(engine)
+        for old_user_id, new_user_id in migrate_legacy_cognito_users(
+                Session, os.getenv('AUTH_MODE', 'password')):
+            migrate_conversation_user_id(old_user_id, new_user_id)
         if os.getenv('DEMO_MODE', 'true') == 'true':
             with Session.begin() as db:
                 if not db.get(User,'workspace-owner'):
@@ -267,6 +273,9 @@ def create_app(database_url=None, llm_override=None):
         try:
             with capture_calls(False) as traces:
                 result=await run_in_threadpool(index)
+            # Preserve the existing PostgreSQL artifact while keeping a byte-identical
+            # copy on the runtime volume for local and EC2 deployments.
+            await run_in_threadpool(store_project_document, project_id, digest, content)
             return {**result,'provider_trace':traces}
         except HTTPException:
             raise

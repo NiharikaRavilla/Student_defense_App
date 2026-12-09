@@ -12,10 +12,12 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = 'users'
+    # Canonical app key: the student ID in local identity and Cognito modes.
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str]
     role: Mapped[str]
     email: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
+    cognito_sub: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
 
 
 class Course(Base):

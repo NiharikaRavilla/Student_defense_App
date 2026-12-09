@@ -1,5 +1,3 @@
-import {api} from './api';
-
 export type CognitoConfig={domain:string;client_id:string;redirect_uri:string};
 const VERIFIER_KEY='cognito_pkce_verifier';
 const STATE_KEY='cognito_oauth_state';
@@ -37,5 +35,5 @@ export async function completeCognitoLogin(config:CognitoConfig,code:string,stat
  if(!response.ok)throw new Error('Cognito could not complete sign-in. Check the app client callback and OAuth settings.');
  const tokens=await response.json() as {id_token?:string};
  if(!tokens.id_token)throw new Error('Cognito did not return an ID token.');
- await api('/auth/cognito-session',{method:'POST',body:JSON.stringify({id_token:tokens.id_token})});
+ return tokens.id_token;
 }

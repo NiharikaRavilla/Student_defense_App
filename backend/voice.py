@@ -16,9 +16,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from sqlalchemy import select
 from jwt import PyJWKClient, decode as jwt_decode
-from .db import AuthSession, User, Project, Interview
+from .db import AuthSession, User, Project, Interview, Artifact
 from .voice_models import Credential, Consent, VoiceTurn, AccessEvent
 from .audio import PrivateLocalStore, transcription_provider, inspect_audio, decoded_signal, playable_wav, SilentAudioError, NoSpeechDetectedError
+from .file_records import upsert_conversation_turn, migrate_conversation_user_id
+from .identity_migration import rekey_cognito_user
 
 logger=logging.getLogger('align.voice')
 
@@ -100,6 +102,38 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
     stt=None
     stt_lock=threading.Lock()
     attempts=defaultdict(list)
+
+    def mirror_completed_turn(turn_id, user):
+        """Mirror a successfully evaluated answer after its database commit."""
+        with Session() as db:
+            turn=db.get(VoiceTurn,turn_id)
+            if not turn or turn.status!='completed':
+                return
+            row=db.get(Interview,turn.session_id)
+            if not row or row.student_id!=user.id:
+                raise ValueError('Completed turn has no matching student interview')
+            artifact=db.get(Artifact,row.state.get('artifact_id'))
+            if not artifact:
+                raise ValueError('Interview artifact is missing')
+            history=next((item for item in row.state.get('history',[])
+                          if item.get('question',{}).get('id')==turn.question_id),None)
+            if not history:
+                raise ValueError('Completed turn is missing from interview history')
+            answered_at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(turn.result.get('evaluated_at',turn.submitted_at)))
+            record={
+                'schema_version':1,
+                'user_id':turn.student_id,
+                'project_id':turn.project_id,
+                'document_id':artifact.digest,
+                'interviews_id':row.id,
+                'question_id':turn.question_id,
+                'question':history['question']['text'],
+                'answer':history['answer'],
+                'evaluation':history.get('evaluation',{}),
+                'answered_at':answered_at,
+                'turn_id':turn.id,
+            }
+        upsert_conversation_turn(record)
 
     def event(db,user,target,action):
         db.add(AccessEvent(id=uid(),actor_id=user.id,target_id=target,action=action,timestamp=time.time()))
@@ -202,6 +236,17 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
     class CognitoSession(BaseModel):
         model_config=ConfigDict(extra='forbid')
         id_token:str=Field(min_length=20,max_length=10000)
+        student_id:str|None=Field(default=None,min_length=1,max_length=80)
+        accepted:bool=False
+
+        @field_validator('student_id')
+        @classmethod
+        def normalize_student_id(cls,value):
+            if value is None:return value
+            value=value.strip().lower()
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,79}',value):
+                raise ValueError('Enter a student ID using letters, numbers, dots, underscores or hyphens.')
+            return value
 
     @app.post('/api/auth/cognito-session')
     def cognito_session(body:CognitoSession,request:Request,response:Response):
@@ -225,26 +270,67 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
         if not subject or not email or claims.get('email_verified') not in (True,'true'):
             raise HTTPException(403,'A verified email address is required to continue.')
         throttle(request)
+        if not body.student_id:
+            # Verify the Cognito identity first, then collect the student ID on consent.
+            # New user rows are deferred until both values are available.
+            with mutation_lock,Session.begin() as db:
+                user=db.scalar(select(User).where(User.cognito_sub==subject))
+                if user:
+                    if user.role!='student':
+                        raise HTTPException(403,'This account cannot access the student app.')
+                    email_owner=db.scalar(select(User).where(User.email==email))
+                    if email_owner and email_owner.id!=user.id:
+                        raise HTTPException(409,'This email is already linked to another app account. Contact the app administrator.')
+                    user.email=email
+                    consented=db.get(Consent,user.id) is not None
+                    if consented:
+                        template=db.get(Project,'assigned-project')
+                        if template and not db.scalar(select(Project.id).where(Project.student_id==user.id).limit(1)):
+                            db.add(Project(id=uid(),title='My project defense',course_id=template.course_id,
+                                student_id=user.id,rubric=[],profile={}))
+                        result=open_session(db,user,response,'cognito_sign_in')
+                        result.update({'email':user.email,'consented':True})
+                        return result
+            return {'email':email,'needs_consent':True}
+        if not body.accepted:
+            raise HTTPException(422,'Accept the consent notice to continue.')
+        moved_from=None
         with mutation_lock,Session.begin() as db:
             template=db.get(Project,'assigned-project')
             if not template: raise HTTPException(409,'The student workspace is not ready. Restart the app and try again.')
-            user=db.get(User,subject)
+            user=db.scalar(select(User).where(User.cognito_sub==subject))
             email_owner=db.scalar(select(User).where(User.email==email))
-            if email_owner and email_owner.id!=subject:
+            if email_owner and (not user or email_owner.id!=user.id):
                 raise HTTPException(409,'This email is already linked to another app account. Contact the app administrator.')
             if not user:
-                user=User(id=subject,name=email.split('@',1)[0],role='student',email=email)
+                if db.get(User,body.student_id):
+                    raise HTTPException(409,'That student ID is already linked to another app account.')
+                user=User(id=body.student_id,name=body.student_id,role='student',email=email,cognito_sub=subject)
                 db.add(user);db.flush()
-            elif user.role!='student' or (user.email and user.email!=email):
+            elif user.role!='student':
                 raise HTTPException(403,'This account cannot access the student app.')
-            elif not user.email:
+            else:
+                if user.id!=body.student_id:
+                    if db.get(Consent,user.id):
+                        raise HTTPException(409,'That student ID does not match this Cognito account.')
+                    try:
+                        moved_from=user.id
+                        user=rekey_cognito_user(db,user,body.student_id)
+                    except ValueError as exc:
+                        raise HTTPException(409,str(exc)) from exc
                 user.email=email
+                user.name=body.student_id
             if not db.scalar(select(Project.id).where(Project.student_id==user.id).limit(1)):
                 db.add(Project(id=uid(),title='My project defense',course_id=template.course_id,
                     student_id=user.id,rubric=[],profile={}))
+            if not db.get(Consent,user.id):
+                db.add(Consent(user_id=user.id,granted_at=time.time(),notice_version='synthetic-voice-v1'))
+            event(db,user,user.id,'synthetic_voice_consent')
             result=open_session(db,user,response,'cognito_sign_in')
-            result.update({'email':user.email,'consented':db.get(Consent,user.id) is not None})
-            return result
+            result.update({'email':user.email,'consented':True})
+        if moved_from:
+            migrate_conversation_user_id(moved_from,body.student_id)
+        return result
 
     @app.post('/api/voice/logout')
     def logout(response:Response,request:Request,user=Depends(authenticated)):
@@ -264,13 +350,29 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
         if not body.accepted: raise HTTPException(422,'Recording authorization is required.')
         if os.getenv('AUTH_MODE')=='cognito' and not body.student_id:
             raise HTTPException(422,'Enter your student ID to continue.')
+        moved_from=None
         with Session.begin() as db:
             stored_user=db.get(User,user.id)
             if body.student_id:
-                stored_user.name=body.student_id
-            if not db.get(Consent,user.id): db.add(Consent(user_id=user.id,granted_at=time.time(),notice_version='synthetic-voice-v1'))
-            event(db,stored_user,user.id,'synthetic_voice_consent')
-        return {'accepted':True}
+                if os.getenv('AUTH_MODE')=='cognito' and stored_user.cognito_sub:
+                    if stored_user.id!=body.student_id:
+                        if db.get(Consent,stored_user.id):
+                            raise HTTPException(409,'That student ID does not match this Cognito account.')
+                        moved_from=stored_user.id
+                        try:
+                            stored_user=rekey_cognito_user(db,stored_user,body.student_id)
+                        except ValueError as exc:
+                            raise HTTPException(409,str(exc)) from exc
+                    stored_user.name=body.student_id
+                elif stored_user.id==body.student_id:
+                    stored_user.name=body.student_id
+            if not db.get(Consent,stored_user.id):
+                db.add(Consent(user_id=stored_user.id,granted_at=time.time(),notice_version='synthetic-voice-v1'))
+            event(db,stored_user,stored_user.id,'synthetic_voice_consent')
+            response={'accepted':True,'id':stored_user.id,'name':stored_user.name,'email':stored_user.email}
+        if moved_from:
+            migrate_conversation_user_id(moved_from,response['id'])
+        return response
 
     def serialize(t,user):
         diagnostics=t.result.get('audio_diagnostics')
@@ -365,7 +467,10 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                 interview_access(db,turn.session_id,user)
                 if user.id!=turn.student_id: raise HTTPException(403,'Only the student may process this answer.')
                 if turn.status=='deleted': raise HTTPException(410,'Recording deleted.')
-                if turn.status=='completed': return serialize(turn,user)
+                if turn.status=='completed':
+                    response=serialize(turn,user)
+                    mirror_completed_turn(turn_id,user)
+                    return response
                 if db.get(Interview,turn.session_id).status!='active':
                     raise HTTPException(409,'This session has no active question. Retry question preparation before recording.')
                 data=store.get(turn.storage_key)
@@ -404,6 +509,7 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                     raise HTTPException(422,message)
             with Session.begin() as db:
                 turn=db.get(VoiceTurn,turn_id); turn.status='evaluating'; turn.error_code=''
+            response=None
             try:
                 with Session.begin() as db:
                     turn=db.get(VoiceTurn,turn_id)
@@ -416,11 +522,13 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                     turn.result={**turn.result,'evaluated_at':time.time(),'evaluation':last['evaluation'],'follow_up_decision':last['next_action'],'next_question_id':state['current_question']['id'] if row.status=='active' else None,'competency_id':turn.question['competency']}
                     turn.status='completed'; turn.error_code=''; event(db,user,turn.id,'transcript_evaluated')
                     db.flush()
-                    return serialize(turn,user)
+                    response=serialize(turn,user)
             except Exception:
                 with Session.begin() as db:
                     turn=db.get(VoiceTurn,turn_id); turn.status='evaluation_failed'; turn.error_code='evaluation_failed_transcript_retained'
                 raise HTTPException(502,'Evaluation failed. Saved audio and original transcript are retained; retry safely.')
+            mirror_completed_turn(turn_id,user)
+            return response
 
     @app.get('/api/voice/turns/{turn_id}/audio')
     def audio(turn_id:str,request:Request,format:str='wav',attempt:int=0,user=Depends(authenticated)):

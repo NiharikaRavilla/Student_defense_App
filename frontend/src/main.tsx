@@ -4,44 +4,51 @@ import {api,type Session,type Turn} from './api';
 import {VoiceAnswer} from './VoiceAnswer';
 import {AuthPanel} from './AuthPanel';
 import {LocalConsentPage} from './LocalConsentPage';
+import {CognitoConsentPage} from './CognitoConsentPage';
 import {completeCognitoLogin,type CognitoConfig} from './cognito';
 import './style.css';
 
 type User={id:string;name:string;role:string;email?:string|null;consented?:boolean};
 export function App(){
- const [user,setUser]=useState<User|null>(null),[authMode,setAuthMode]=useState('password'),[cognitoConfig,setCognitoConfig]=useState<CognitoConfig|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<any[]>([]),[records,setRecords]=useState<any[]>([]),[project,setProject]=useState<any>(null),[session,setSession]=useState<Session|null>(null),[turns,setTurns]=useState<Turn[]>([]),[config,setConfig]=useState<any>({}),[consent,setConsent]=useState(false),[studentId,setStudentId]=useState(''),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const [user,setUser]=useState<User|null>(null),[authMode,setAuthMode]=useState('password'),[cognitoConfig,setCognitoConfig]=useState<CognitoConfig|null>(null),[pendingCognito,setPendingCognito]=useState<{idToken:string;email:string}|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<any[]>([]),[records,setRecords]=useState<any[]>([]),[project,setProject]=useState<any>(null),[session,setSession]=useState<Session|null>(null),[turns,setTurns]=useState<Turn[]>([]),[config,setConfig]=useState<any>({}),[consent,setConsent]=useState(false),[studentId,setStudentId]=useState(''),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const [selectedReport,setSelectedReport]=useState<{projectId:string;name:string;artifactId?:string;status:'uploading'|'ready'|'failed'}|null>(null);
  async function refresh(){const [p,r,c]=await Promise.all([api<any[]>('/projects'),api<any[]>('/interviews'),api('/voice/config')]);setProjects(p);setRecords(r);setConfig(c)}
  async function loadSession(id:string){const [s,t]=await Promise.all([api<Session>(`/interviews/${id}`),api<Turn[]>(`/voice/sessions/${id}/turns`)]);setSession(s);setTurns(t);window.history.replaceState(null,'',`?session=${id}`)}
  async function resumeSession(id:string){await api(`/interviews/${id}/resume`,{method:'POST'});await loadSession(id);await refresh()}
  useEffect(()=>{if(session?.status!=='active')return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[session?.status]);
  useEffect(()=>{let active=true;const boot=async()=>{
-  let mode='password';
+  let mode='password',cognitoPending=false;
   let appConfig:{auth_mode:string;cognito?:CognitoConfig};
   try{appConfig=await api('/app-config');mode=appConfig.auth_mode;if(active){setAuthMode(mode);setCognitoConfig(appConfig.cognito||null)}}catch{appConfig={auth_mode:mode}}
   if(mode==='cognito'){
    const params=new URLSearchParams(location.search),code=params.get('code'),state=params.get('state'),oauthError=params.get('error_description')||params.get('error');
    if(oauthError){if(active)setError(oauthError);window.history.replaceState(null,'','/');}
    else if(code&&state&&appConfig.cognito){
-    try{await completeCognitoLogin(appConfig.cognito,code,state);window.history.replaceState(null,'','/')}
+    try{
+     const idToken=await completeCognitoLogin(appConfig.cognito,code,state);
+     const profile=await api<User&{needs_consent?:boolean}>('/auth/cognito-session',{method:'POST',body:JSON.stringify({id_token:idToken})});
+     if(active&&profile.consented){setUser(profile);setAccepted(true);await refresh()}
+     else if(active)setPendingCognito({idToken,email:profile.email||''});
+     cognitoPending=true;window.history.replaceState(null,'','/')
+    }
     catch(e){if(active)setError((e as Error).message);window.history.replaceState(null,'','/')}
    }
   }
-  try{
+  try{if(!cognitoPending){
    const u=await api<User>('/auth/me');if(!active)return;
    if(u.role!=='student'){await api('/voice/logout',{method:'POST'});return}
    if(mode==='local_identity'&&(!u.email||!u.consented)){await api('/voice/logout',{method:'POST'});return}
    setUser(u);setAccepted(Boolean(u.consented));await refresh();const id=new URLSearchParams(location.search).get('session');if(id)await loadSession(id)
-  }catch{}
+  }}catch{}
   finally{if(active)setLoading(false)}
  };void boot();return()=>{active=false}},[]);
  async function task(fn:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
- async function authorize(){await api('/voice/consent',{method:'POST',body:JSON.stringify({accepted:true,...(authMode==='cognito'?{student_id:studentId}:{})})});setAccepted(true)}
+ async function authorize(){const result=await api<{accepted:boolean;id?:string;name?:string;email?:string}>('/voice/consent',{method:'POST',body:JSON.stringify({accepted:true,...(authMode==='cognito'?{student_id:studentId}:{})})});if(user&&result.id)setUser({...user,id:result.id,name:result.name||user.name,email:result.email||user.email});setAccepted(true)}
  if(loading)return <p className="loading">Opening your voice workspace…</p>;
- const onAuthenticated=async(u:User)=>{setUser(u);setSession(null);setProject(null);setAccepted(Boolean(u.consented));setConsent(false);window.history.replaceState(null,'','/');await refresh()};
- if(!user)return authMode==='local_identity'?<LocalConsentPage onAuthenticated={onAuthenticated}/>:<AuthPanel mode={authMode} cognito={cognitoConfig||undefined} initialError={error} onAuthenticated={onAuthenticated}/>;
+ const onAuthenticated=async(u:User)=>{setPendingCognito(null);setUser(u);setSession(null);setProject(null);setAccepted(Boolean(u.consented));setConsent(false);window.history.replaceState(null,'','/');await refresh()};
+ if(!user)return authMode==='local_identity'?<LocalConsentPage onAuthenticated={onAuthenticated}/>:authMode==='cognito'&&pendingCognito?<CognitoConsentPage idToken={pendingCognito.idToken} email={pendingCognito.email} onAuthenticated={onAuthenticated}/>:<AuthPanel mode={authMode} cognito={cognitoConfig||undefined} initialError={error} onAuthenticated={onAuthenticated}/>;
  
- return <div className="shell"><header><a href="/" className="brand">◈ <strong>Voice<span>Defense</span></strong><small>ALIGN RESEARCH</small></a><span className="badge">STUDENT WORKSPACE</span><button onClick={()=>task(async()=>{await api('/voice/logout',{method:'POST'});setUser(null);setSession(null);window.history.replaceState(null,'','/')})}>Sign out</button></header><main>
+ return <div className="shell"><header><a href="/" className="brand">◈ <strong>Voice<span>Defense</span></strong><small>ALIGN RESEARCH</small></a><span className="badge">STUDENT WORKSPACE</span><button onClick={()=>task(async()=>{await api('/voice/logout',{method:'POST'});setUser(null);setPendingCognito(null);setSession(null);window.history.replaceState(null,'','/')})}>Sign out</button></header><main>
  {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
  {!accepted&&<section className="panel consent"><h2>Before you begin</h2><p>{authMode==='cognito'?'Your sign-in email is verified by Cognito. This activity stores your report, recorded voice, transcript, and session history. Use synthetic project material.': 'This activity stores your report, recorded voice, and transcript in your local student workspace. Use a project and avoid personal information.'}</p>{authMode==='cognito'&&<><label>Student ID<input value={studentId} onChange={e=>setStudentId(e.target.value)} autoComplete="off" autoCapitalize="none" maxLength={80} required/></label><label>Email<input value={user.email||''} readOnly/></label></>}<label className="checkbox"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>I authorize recording when I press Start Recording and confirm I am using synthetic material.</label><button className="primary" disabled={!consent||busy||(authMode==='cognito'&&!studentId.trim())} onClick={()=>task(authorize)}>Continue to my defense</button></section>}
  {accepted&&!session&&<><span className="eyebrow">CSE 576 · YOUR ASSIGNED PROJECT</span><h1>Your project has a story.</h1><p className="muted">Upload your report, then explain the thinking behind it—entirely by voice.</p><div className="cards">{projects.map(p=><button className="project-card" key={p.id} onClick={()=>task(async()=>setProject(await api(`/projects/${p.id}`)))}><span className="eyebrow">ASSIGNED PROJECT</span><h3>{p.title}</h3><small>{p.artifact_count} uploaded papers</small><span>Open project ↗</span></button>)}</div>
