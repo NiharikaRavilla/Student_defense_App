@@ -128,7 +128,7 @@ class InterviewEngine:
     def initial_document_question(self,state):
         evidence=(self.retrieve_document(state['project_id'],state['artifact_id'])
                   if self.retrieve_document and state.get('artifact_id') else
-                  self.retrieve_for(state,'internal inconsistency or tension across the report'))
+                  self.retrieve_for(state,'central claims, method choices, reported results, inconsistencies, tensions, and other reasoning angles across the report'))
         evidence=[e for e in evidence if e['text'].strip()]
         previous=[{'text':h['question']['text'],'question':h['question']['text'],'student_answer':h['answer'],
             'evaluation':h.get('evaluation',{}),'reasoning_gap':h.get('evaluation',{}).get('gap',''),
@@ -164,7 +164,7 @@ class InterviewEngine:
                     if quotes:
                         verified.append({**issue.model_dump(),'quotes':quotes})
                 if not verified:
-                    raise ValueError('No verifiable document-level inconsistency or evidence gap was identified.')
+                    raise ValueError('No verifiable reasoning angle was identified across claims, methods, results, inconsistencies, tensions, or other topics.')
                 issue_set=verified
             if hasattr(self.llm,'analyze_document'):
                 issue_passages={}
@@ -234,7 +234,7 @@ class InterviewEngine:
                 'document_issue_id':selected_issue['id'] if selected_issue else 'test_adapter',
                 'action':'PAPER_PROBE','generation_action':'PAPER_PROBE','sources':cited,
                 'retrieval_context':cited,'ranked_context':cited,
-                'retrieval_query':'whole-paper inconsistency and tension analysis',
+                'retrieval_query':'whole-paper claims, methods, results, inconsistencies, tensions, and other reasoning angles',
                 'grounding_review':review,'quality_validation':checks,
                 'question_kind':'document_analysis','generator_called':True,'generation_discarded':False,
                 'generation_attempts':[attempt],'generated_at':time.time(),'provider_mode':self.llm.name}
@@ -256,7 +256,7 @@ class InterviewEngine:
         return self.retrieve(state['project_id'],query)
 
     def evidence(self, state):
-        query='whole-paper inconsistency and unresolved-claim analysis'
+        query='whole-paper claims, methods, results, inconsistencies, tensions, and other unresolved reasoning angles'
         if self.retrieve_document and state.get('artifact_id'):
             evidence=self.retrieve_document(state['project_id'],state['artifact_id'])
         else:

@@ -52,7 +52,7 @@ class SourceQuote(StrictOutput):
 
 class DocumentIssue(StrictOutput):
     id: str = Field(min_length=1, max_length=60)
-    kind: Literal['inconsistency','tension','unresolved_gap']
+    kind: Literal['claim','method','result','inconsistency','tension','unresolved_gap','other']
     description: str = Field(min_length=10, max_length=1200)
     quotes: list[SourceQuote] = Field(min_length=1, max_length=5)
 
