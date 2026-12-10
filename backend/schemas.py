@@ -70,6 +70,7 @@ class DocumentProbe(StrictOutput):
 class Evaluation(StrictOutput):
     observation: str = Field(min_length=10, max_length=3000)
     gap: str = Field(max_length=2000)
+    recommendation: str = Field(min_length=10, max_length=1200)
     sufficient: bool
     uncertainty: str = Field(min_length=1, max_length=1000)
     source_ids: list[str] = Field(min_length=1, max_length=5)

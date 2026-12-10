@@ -290,10 +290,28 @@ class InterviewEngine:
     def finalize(self, state, reason=None):
         if len(state['history'])<state['question_limit']:
             raise ValueError('All questions must be answered before completing the assessment.')
+        strengths=[]
+        areas_to_strengthen=[]
+        improvement_steps=[]
+        observations=[]
+        for number,h in enumerate(state['history'],start=1):
+            evaluation=h.get('evaluation',{})
+            question=h.get('question',{})
+            item={'question_number':number,'question':question.get('text',''),
+                  'answer_excerpt':h.get('answer','')[:300]}
+            observations.append({**item,**evaluation,'sources':question.get('sources',[])})
+            if evaluation.get('sufficient') and evaluation.get('observation'):
+                strengths.append({**item,'observation':evaluation['observation']})
+            gap=evaluation.get('gap','').strip()
+            if gap:
+                areas_to_strengthen.append({**item,'gap':gap})
+            recommendation=evaluation.get('recommendation','').strip()
+            if recommendation:
+                improvement_steps.append({**item,'recommendation':recommendation})
         return {'status':'completed','termination_reason':reason or 'question_limit','feedback':{
-            'label':'Paper-based discussion complete','provider':self.llm.name,
-            'observations':[{'question':h['question']['text'],'answer_excerpt':h['answer'][:300],
-                **h['evaluation'],'sources':h['question']['sources']} for h in state['history']],
+            'schema_version':1,'label':'Your interview report','provider':self.llm.name,
+            'strengths':strengths,'areas_to_strengthen':areas_to_strengthen,
+            'improvement_steps':improvement_steps,'observations':observations,
             'unresolved_reasoning':state['unresolved_concepts']}}
     def answer(self, state, text, request_id):
         # Database transaction saves the returned state atomically, including idempotency key.

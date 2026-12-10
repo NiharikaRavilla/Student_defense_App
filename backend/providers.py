@@ -27,6 +27,7 @@ class TestProvider:
         sufficient = len(words) >= 35 and reasoning and evidence_use
         gap = '' if sufficient else 'Explain how the cited passage supports your reasoning about the paper-based issue.'
         return Evaluation(observation=f'Test heuristic observed {len(words)} words; explicit reasoning marker: {reasoning}; evidence marker: {evidence_use}. Answer excerpt: “{answer[:240]}”', gap=gap, sufficient=sufficient,
+                          recommendation=('For a stronger explanation, connect a specific result in the paper to your claim and explain why it supports your conclusion.' if not sufficient else 'To deepen this response, explain one limitation or uncertainty that could affect how broadly the conclusion applies.'),
                           uncertainty='Test adapter checks surface signals only; no semantic assessment is performed.', source_ids=[evidence[0]['id']])
 
 
@@ -122,7 +123,7 @@ class OpenAIProvider:
 
     def evaluate(self, answer, question, evidence):
         return self.structured(Evaluation,
-            'Evaluate how the student reasoned about the paper-based probe, using only its cited passages. Decide whether the answer addresses the inconsistency, tension, or reasoning gap asked about. Quote a short answer excerpt; identify what was explained and any remaining gap. Do not apply a rubric or assign a grade.',
+            'Evaluate how the student reasoned about the paper-based probe, using only its cited passages. Decide whether the answer addresses the inconsistency, tension, or reasoning gap asked about. In observation, quote a short answer excerpt and identify what the student explained. In gap, identify any important reasoning still missing. In recommendation, give one specific next step that would strengthen this answer; if the answer is already well supported, suggest a meaningful way to deepen it. Keep recommendations tied to the answer and supplied paper evidence. Do not apply a rubric, assign a grade, or provide an ideal answer.',
             {'answer':answer,'paper_based_probe':question,'evidence':evidence})
 
 
