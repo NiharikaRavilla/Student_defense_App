@@ -13,3 +13,6 @@ frontend/dist/
 *.tsbuildinfo
 *.log
 *.pem
+extras/
+evaluation/
+ec2_data/
