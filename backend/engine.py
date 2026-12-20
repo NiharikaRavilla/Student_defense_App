@@ -149,8 +149,11 @@ class InterviewEngine:
         attempt={'stage':'whole_paper_probe','provider':self.llm.name,
                  'document_passage_count':len(evidence),'generator_called':True}
         try:
+            required_llm_methods=('analyze_document','document_question','review_grounding')
+            if any(not callable(getattr(self.llm,name,None)) for name in required_llm_methods):
+                raise RuntimeError('The configured provider must use an LLM for paper analysis, question generation, and grounding review.')
             source_map={e['id']:e for e in evidence if complete_sentences(e['text'])}
-            if hasattr(self.llm,'analyze_document') and not issue_set:
+            if not issue_set:
                 analysis=self.llm.analyze_document(evidence)
                 verified=[]
                 for issue in analysis.issues:
@@ -166,40 +169,32 @@ class InterviewEngine:
                 if not verified:
                     raise ValueError('No verifiable reasoning angle was identified across claims, methods, results, inconsistencies, tensions, or other topics.')
                 issue_set=verified
-            if hasattr(self.llm,'analyze_document'):
-                issue_passages={}
-                for issue in issue_set:
-                    quote_ids={q['source_id'] for q in issue['quotes'] if q['source_id'] in source_map}
-                    passages=list(source_map.values())
-                    scores=bm25(issue['description'],[e['text'] for e in passages])
-                    ranked=sorted(enumerate(passages),key=lambda item:(-scores[item[0]],item[0]))
-                    related=[e['id'] for index,e in ranked if scores[index]>0 and e['id'] not in quote_ids][:10]
-                    selected_ids=quote_ids|set(related)
-                    issue_passages[issue['id']]=[e for e in passages if e['id'] in selected_ids]
-                supporting=[]
-                seen=set()
-                for passages in issue_passages.values():
-                    for passage in passages:
-                        if passage['id'] not in seen:
-                            supporting.append(passage);seen.add(passage['id'])
-                if not issue_set or not supporting:
-                    raise ValueError('The document analysis did not provide citeable evidence.')
-            else:
-                supporting=evidence
+            issue_passages={}
+            for issue in issue_set:
+                quote_ids={q['source_id'] for q in issue['quotes'] if q['source_id'] in source_map}
+                passages=list(source_map.values())
+                scores=bm25(issue['description'],[e['text'] for e in passages])
+                ranked=sorted(enumerate(passages),key=lambda item:(-scores[item[0]],item[0]))
+                related=[e['id'] for index,e in ranked if scores[index]>0 and e['id'] not in quote_ids][:10]
+                selected_ids=quote_ids|set(related)
+                issue_passages[issue['id']]=[e for e in passages if e['id'] in selected_ids]
+            supporting=[]
+            seen=set()
+            for passages in issue_passages.values():
+                for passage in passages:
+                    if passage['id'] not in seen:
+                        supporting.append(passage);seen.add(passage['id'])
+            if not issue_set or not supporting:
+                raise ValueError('The document analysis did not provide citeable evidence.')
             checks=None;feedback=None;candidate=None;selected_issue=None;review=None;cited=[]
             for draft_number in range(2):
-                if hasattr(self.llm,'analyze_document'):
-                    candidate=self.llm.document_question(issue_set,supporting,previous,feedback=feedback)
-                    selected_issue=next((i for i in issue_set if i['id']==candidate.issue_id),None)
-                    if selected_issue is None:
-                        feedback=['issue_id_not_found'];continue
-                    issue_evidence=issue_passages.get(selected_issue['id'],[])
-                    candidate=align_document_citations(candidate,issue_evidence)
-                    validation_evidence=issue_evidence
-                else:
-                    candidate=self.llm.document_question(evidence,previous,feedback=feedback)
-                    candidate=align_document_citations(candidate,evidence)
-                    validation_evidence=evidence
+                candidate=self.llm.document_question(issue_set,supporting,previous,feedback=feedback)
+                selected_issue=next((i for i in issue_set if i['id']==candidate.issue_id),None)
+                if selected_issue is None:
+                    feedback=['issue_id_not_found'];continue
+                issue_evidence=issue_passages.get(selected_issue['id'],[])
+                candidate=align_document_citations(candidate,issue_evidence)
+                validation_evidence=issue_evidence
                 checks=validate_question(candidate,validation_evidence,'document_analysis',{'document_analysis'},previous)
                 if 'multiple_subquestions' in checks['errors']:
                     focused=trim_secondary_question(candidate)
@@ -231,7 +226,7 @@ class InterviewEngine:
             if not review or not review['supported']:
                 raise ValueError('Question grounding review failed.')
             question={**candidate.model_dump(),'id':str(uuid.uuid4()),'competency':'document_analysis',
-                'document_issue_id':selected_issue['id'] if selected_issue else 'test_adapter',
+                'document_issue_id':selected_issue['id'],
                 'action':'PAPER_PROBE','generation_action':'PAPER_PROBE','sources':cited,
                 'retrieval_context':cited,'ranked_context':cited,
                 'retrieval_query':'whole-paper claims, methods, results, inconsistencies, tensions, and other reasoning angles',

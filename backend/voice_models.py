@@ -4,12 +4,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
 
-class Credential(Base):
-    __tablename__='voice_credentials'
-    user_id: Mapped[str]=mapped_column(ForeignKey('users.id'),primary_key=True)
-    password_hash: Mapped[str]
-
-
 class Consent(Base):
     __tablename__='voice_consents'
     user_id: Mapped[str]=mapped_column(ForeignKey('users.id'),primary_key=True)

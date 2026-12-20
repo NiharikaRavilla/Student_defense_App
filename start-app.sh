@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$(realpath "$0")")"
 
-if [[ ! -f .env ]]; then
-  echo "Missing .env in $(pwd)" >&2
+if [[ ! -f .env.deploy ]]; then
+  echo "Missing .env.deploy in $(pwd)" >&2
   exit 1
 fi
 
@@ -13,8 +13,8 @@ if [[ ! -f frontend/dist/index.html ]]; then
   exit 1
 fi
 
-if ! grep -qx 'DATA_ROOT=/srv/student-app-data' .env; then
-  echo "Set DATA_ROOT=/srv/student-app-data in .env before starting the EC2 deployment." >&2
+if ! grep -qx 'DATA_ROOT=/srv/student-app-data' .env.deploy; then
+  echo "Set DATA_ROOT=/srv/student-app-data in .env.deploy before starting the EC2 deployment." >&2
   exit 1
 fi
 
@@ -28,6 +28,6 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
   exit 1
 fi
 
-sudo docker compose config -q
-sudo docker compose up --build -d
+sudo docker compose --env-file .env.deploy config -q
+sudo docker compose --env-file .env.deploy up --build -d
 sudo docker compose ps

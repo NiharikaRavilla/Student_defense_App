@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api,type Session,type Turn} from './api';
 import {VoiceAnswer} from './VoiceAnswer';
-import {AuthPanel} from './AuthPanel';
+import {CognitoSignInPage} from './CognitoSignInPage';
 import {LocalConsentPage} from './LocalConsentPage';
 import {CognitoConsentPage} from './CognitoConsentPage';
 import {completeCognitoLogin,type CognitoConfig} from './cognito';
@@ -10,14 +10,14 @@ import './style.css';
 
 type User={id:string;name:string;role:string;email?:string|null;consented?:boolean};
 export function App(){
- const [user,setUser]=useState<User|null>(null),[authMode,setAuthMode]=useState('password'),[cognitoConfig,setCognitoConfig]=useState<CognitoConfig|null>(null),[pendingCognito,setPendingCognito]=useState<{idToken:string;email:string}|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<any[]>([]),[records,setRecords]=useState<any[]>([]),[project,setProject]=useState<any>(null),[session,setSession]=useState<Session|null>(null),[turns,setTurns]=useState<Turn[]>([]),[config,setConfig]=useState<any>({}),[consent,setConsent]=useState(false),[studentId,setStudentId]=useState(''),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const [user,setUser]=useState<User|null>(null),[authMode,setAuthMode]=useState('local_identity'),[cognitoConfig,setCognitoConfig]=useState<CognitoConfig|null>(null),[pendingCognito,setPendingCognito]=useState<{idToken:string;email:string}|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<any[]>([]),[records,setRecords]=useState<any[]>([]),[project,setProject]=useState<any>(null),[session,setSession]=useState<Session|null>(null),[turns,setTurns]=useState<Turn[]>([]),[config,setConfig]=useState<any>({}),[consent,setConsent]=useState(false),[studentId,setStudentId]=useState(''),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const [selectedReport,setSelectedReport]=useState<{projectId:string;name:string;artifactId?:string;status:'uploading'|'ready'|'failed'}|null>(null);
  async function refresh(){const [p,r,c]=await Promise.all([api<any[]>('/projects'),api<any[]>('/interviews'),api('/voice/config')]);setProjects(p);setRecords(r);setConfig(c)}
  async function loadSession(id:string){const [s,t]=await Promise.all([api<Session>(`/interviews/${id}`),api<Turn[]>(`/voice/sessions/${id}/turns`)]);setSession(s);setTurns(t);window.history.replaceState(null,'',`?session=${id}`)}
  async function resumeSession(id:string){await api(`/interviews/${id}/resume`,{method:'POST'});await loadSession(id);await refresh()}
  useEffect(()=>{if(session?.status!=='active')return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[session?.status]);
  useEffect(()=>{let active=true;const boot=async()=>{
-  let mode='password',cognitoPending=false;
+  let mode='local_identity',cognitoPending=false;
   let appConfig:{auth_mode:string;cognito?:CognitoConfig};
   try{appConfig=await api('/app-config');mode=appConfig.auth_mode;if(active){setAuthMode(mode);setCognitoConfig(appConfig.cognito||null)}}catch{appConfig={auth_mode:mode}}
   if(mode==='cognito'){
@@ -46,7 +46,7 @@ export function App(){
  async function authorize(){const result=await api<{accepted:boolean;id?:string;name?:string;email?:string}>('/voice/consent',{method:'POST',body:JSON.stringify({accepted:true,...(authMode==='cognito'?{student_id:studentId}:{})})});if(user&&result.id)setUser({...user,id:result.id,name:result.name||user.name,email:result.email||user.email});setAccepted(true)}
  if(loading)return <p className="loading">Opening your voice workspace…</p>;
  const onAuthenticated=async(u:User)=>{setPendingCognito(null);setUser(u);setSession(null);setProject(null);setAccepted(Boolean(u.consented));setConsent(false);window.history.replaceState(null,'','/');await refresh()};
- if(!user)return authMode==='local_identity'?<LocalConsentPage onAuthenticated={onAuthenticated}/>:authMode==='cognito'&&pendingCognito?<CognitoConsentPage idToken={pendingCognito.idToken} email={pendingCognito.email} onAuthenticated={onAuthenticated}/>:<AuthPanel mode={authMode} cognito={cognitoConfig||undefined} initialError={error} onAuthenticated={onAuthenticated}/>;
+ if(!user){if(authMode==='local_identity')return <LocalConsentPage onAuthenticated={onAuthenticated}/>;if(authMode==='cognito'&&pendingCognito)return <CognitoConsentPage idToken={pendingCognito.idToken} email={pendingCognito.email} onAuthenticated={onAuthenticated}/>;if(authMode==='cognito')return <CognitoSignInPage cognito={cognitoConfig||undefined} initialError={error}/>;return <main className="panel"><h1>Sign-in configuration error</h1><p role="alert">The server must use local_identity or cognito authentication.</p></main>}
  
  return <div className="shell"><header><a href="/" className="brand">◈ <strong>Voice<span>Defense</span></strong><small>ALIGN RESEARCH</small></a><span className="badge">STUDENT WORKSPACE</span><button onClick={()=>task(async()=>{await api('/voice/logout',{method:'POST'});setUser(null);setPendingCognito(null);setSession(null);window.history.replaceState(null,'','/')})}>Sign out</button></header><main>
  {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}

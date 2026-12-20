@@ -6,6 +6,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.local.example
+!.env.deploy.example
 runtime/
 data/
 node_modules/

@@ -6,7 +6,7 @@ The terminal traceback from the recurring failure identified `sqlite3.Operationa
 
 Ingestion now reads existing evidence through its own transaction before adding the new artifact. The profile combines that evidence with each new chunk exactly once. Artifact, chunks and profile still commit atomically. No timeout increase or database deletion is needed.
 
-`backend/tests/test_indexing_lock.py` forces cache spill with a small cache and a large synthetic PDF: it failed with a database lock before the change and passes afterward. It also checks two uploads preserve both originals and save each chunk once. The exact reported PDF was tested locally with `python -m scripts.verify_pdf_ingestion <path>`: **HTTP 201, 186 chunks, original PDF bytes preserved, duplicate retry rejected with HTTP 409**. This verification uses a disposable database and the deterministic test provider, without external processing or changes to existing student records.
+The indexing path was changed to avoid opening a separate reader while a large upload holds a write transaction. Uploads preserve the original report and store each extracted chunk once. This note records the historical indexing repair; its former automated test and verification script have been removed from this branch.
 
 Restart the server using Ctrl+C followed by `start.cmd` in Student_Defense_App to load the fix, then retry the report upload.
 

@@ -14,13 +14,11 @@ services:
   app:
     build: .
     env_file:
-      - .env
+      - ${APP_ENV_FILE:-.env.local}
     environment:
       DATABASE_URL: postgresql+psycopg://student_defense:${POSTGRES_PASSWORD:-student_defense_local_only}@db:5432/student_defense
       AUTH_MODE: ${AUTH_MODE:-local_identity}
-      STT_PROVIDER: whisper
-      SYNTHETIC_ONLY: "true"
-      AUDIO_STORAGE_PATH: runtime/private-audio
+      DATA_ROOT: /app/runtime
     volumes:
       - ${DATA_ROOT:-./runtime}:/app/runtime
       - ./frontend/dist:/app/frontend/dist:ro

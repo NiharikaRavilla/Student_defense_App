@@ -46,10 +46,9 @@ If processing fails, the audio remains saved. Reload/open the session and select
 ## What is real and what is synthetic
 
 - Default **STT_PROVIDER=whisper** runs actual Faster-Whisper `base.en` on the local CPU with INT8. No transcription API or API key is required. The model is downloaded in an explicit setup step; runtime loading uses `local_files_only=True`.
-- Default **LLM_PROVIDER=test** reuses the labeled deterministic development evaluator/question generator. It demonstrates the workflow but cannot assess real conceptual accuracy. No paid inference was performed for this implementation.
+- **LLM_PROVIDER=openai** is required for document analysis, question drafting, grounding verification, answer evaluation and embeddings. Provide a server-side `OPENAI_API_KEY`; there is no deterministic application fallback. Project text and student transcripts are sent to OpenAI for these calls.
 - `STT_PROVIDER=synthetic` is for automated fixtures only. It decodes marker WAV fixtures, not human speech, and deliberately rejects ordinary microphone recordings. Do not use that setting for a spoken demo.
-- The copied OpenAI provider remains available for a **separately authorized synthetic experiment** by configuring this app's own `.env`. It requires a key and `ALLOW_EXTERNAL_PROCESSING=true`. Do not copy the original app's `.env`. Enabling OpenAI sends project text/transcripts to that external service. Explicit authorization and budget are required before running paid calls.
-- `SYNTHETIC_ONLY=false` is rejected. Real student collection is not enabled. Dr. Gupta must confirm the IRB determination, institutional security review and permitted deployment arrangements before expanding this guard, provisioning real accounts or enabling research exports.
+- Local Whisper transcription remains on the server. OpenAI LLM calls are used for the interview workflow and may incur API charges.
 
 ## Fresh installation
 
@@ -73,9 +72,9 @@ For development, `npm.cmd run dev` in `frontend` serves port 5174 and proxies th
 
 ## PostgreSQL and private audio
 
-The local Compose setup runs PostgreSQL + pgvector in Docker with a named persistent volume. The app container runs the Alembic migrations at startup and stores recordings under the host-mounted, Git-ignored `runtime/private-audio` folder. The database service is only exposed on the private Compose network. The migration chain includes the original schema, voice records, and the optional user email field; the student ID remains the user primary key. PostgreSQL databases must have a dedicated name starting with `student_defense`; paths into the original `Code` directory are rejected by startup/migration guards.
+The app creates its database tables from the current SQLAlchemy models at startup. This branch is for a fresh database and does not upgrade an existing schema. The local Compose setup uses PostgreSQL + pgvector in Docker and stores its persistent data under the configured `DATA_ROOT`; recordings are stored in the host-mounted, Git-ignored `runtime/private-audio` folder. The database service is only exposed on the private Compose network. PostgreSQL databases must have a dedicated name starting with `student_defense`; paths into the original `Code` directory are rejected by startup guards.
 
-The local `.env.example` contains a local-only PostgreSQL password. Change it if other people can access the machine. `start.cmd` builds and runs the local Compose stack after the frontend and Whisper model setup above. The named database volume and host audio/model files persist when containers stop; removing the volume deletes the PostgreSQL data.
+Use `.env.local.example` to prepare `.env.local` for local Compose. `start.cmd` builds and runs the local stack after the frontend and Whisper model setup above. Database and host audio/model files persist when containers stop; removing the database data directory deletes the PostgreSQL data.
 
 Raw audio is **not stored in database rows**. `PrivateLocalStore` implements the storage adapter protocol with generated keys under `runtime/private-audio`; there is no public static mount. Only authorized owners and course faculty can stream recordings. Browser cookies authorize protected audio requests. Audio reads, transcript reads, consent, evaluation, flags and deletion create access events. Restrict the runtime directory using your OS account/NTFS permissions; the app uses restrictive POSIX modes where supported. This is not a substitute for institutionally reviewed encrypted storage, key management and production identity.
 
@@ -86,22 +85,6 @@ Limits: decoded audio 0.1–300 seconds, 20 MB per answer; file headers/decoding
 ```
 
 It deletes expired **audio**, retaining transcripts/history for authorized review, and logs the deletion. Authorized users may also `DELETE /api/voice/turns/{id}/audio`. Broader transcript/database retention and deletion must be set by institutional policy before pilot use; no research export is enabled in the voice API. The copied faculty-review export is an instructor-only operational review export, not a de-identified research dataset. Audio files are not publicly accessible; backups must follow the same restrictions.
-
-## Tests and synthetic demonstration
-
-```powershell
-.\.venv\Scripts\python -m pytest backend/tests -q
-.\.venv\Scripts\python -m scripts.demo
-.\.venv\Scripts\python scripts/verify_original.py
-.\.venv\Scripts\python -m alembic check
-cd frontend
-npm.cmd test
-npm.cmd run build
-```
-
-`scripts.demo` uses actual API routes, generated synthetic PCM WAVs, deterministic STT/TTS metadata, private storage, the retrieval pipeline, and LangGraph. It creates a completed voice session available in the faculty UI and saves `runtime/synthetic-demo.json`. It does **not** claim marker tones are natural speech. Local Whisper was separately exercised on a public speech sample, with output in `runtime/whisper-validation.txt`.
-
-Frontend tests mock standards-based microphone/MediaRecorder/TTS APIs. They cover explicit permission, denial/missing/unsupported input, start/stop, track cleanup, preview, retake, exact question playback, mute/replay, upload-before-processing and fallback. They do not replace a hands-on browser/microphone accessibility review. No browser-control tool was available for visual inspection in this session.
 
 ## Boundaries and next checks
 

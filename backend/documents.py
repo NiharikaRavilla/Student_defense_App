@@ -1,4 +1,3 @@
-import hashlib
 import math
 import re
 from pathlib import Path
@@ -58,23 +57,6 @@ def extract_records(filename: str, content: bytes, profile='baseline'):
 def extract(filename: str, content: bytes, profile='baseline'):
     return [(r['source'],r['raw_text']) for r in extract_records(filename,content,profile)]
 
-
-
-def local_embedding(text):
-    """Deterministic hashed bag-of-words test embedding, not semantic inference."""
-    vector = [0.0] * 256
-    for token in re.findall(r'[a-z0-9]{2,}', text.lower()):
-        digest = hashlib.sha256(token.encode()).digest()
-        vector[int.from_bytes(digest[:2], 'big') % 256] += 1 if digest[2] % 2 else -1
-    # PDF block extraction includes valid short spans (page numbers, single-letter
-    # variables, equations). The test tokenizer has no words for these. Preserve
-    # their source blocks without emitting an invalid zero vector. Existing
-    # nonzero text vectors are unchanged; real-provider validation stays strict.
-    if text.strip() and not any(vector):
-        digest=hashlib.sha256(('short-source-span:'+text.strip()).encode('utf-8')).digest()
-        vector[int.from_bytes(digest[:2],'big')%256]=1.0
-    norm = math.sqrt(sum(x*x for x in vector)) or 1
-    return [x/norm for x in vector]
 
 
 def token_estimate(text):

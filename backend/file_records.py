@@ -107,44 +107,4 @@ def upsert_conversation_turn(record: dict) -> Path:
     _atomic_write(path, b"\n".join(replacement) + b"\n")
     return path
 
-
-def migrate_conversation_user_id(old_user_id: str, new_user_id: str) -> None:
-    """Move historical JSONL files when a legacy Cognito key becomes a student ID."""
-    old_user_id = _component(old_user_id)
-    new_user_id = _component(new_user_id)
-    if old_user_id == new_user_id:
-        return
-    source_root = Path("runtime") / "conversations" / old_user_id
-    if not source_root.exists():
-        return
-    destination_root = Path("runtime") / "conversations" / new_user_id
-    for source in source_root.rglob("*.jsonl"):
-        destination = destination_root / source.relative_to(source_root)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        records = []
-        for path in (source, destination):
-            if path.exists():
-                for line in path.read_text(encoding="utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    record = json.loads(line)
-                    record["user_id"] = new_user_id
-                    records.append(record)
-        by_turn = {}
-        for record in records:
-            by_turn[record["turn_id"]] = record
-        lines = [json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-                 for record in by_turn.values()]
-        _atomic_write(destination, ("\n".join(lines) + "\n").encode("utf-8"))
-        if source != destination:
-            source.unlink()
-    for directory in sorted(source_root.rglob("*"), reverse=True):
-        if directory.is_dir():
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
-    try:
-        source_root.rmdir()
-    except OSError:
-        pass
+\n

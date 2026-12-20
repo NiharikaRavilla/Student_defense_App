@@ -30,11 +30,11 @@ def validate_embedding(vector):
 class RetrievalPipeline:
     def __init__(self, engine, Session, llm):
         self.engine, self.Session, self.llm = engine, Session, llm
-        self.mode = os.getenv('LLM_PROVIDER', 'test')
+        self.mode = os.getenv('LLM_PROVIDER', 'openai')
 
     def descriptor(self):
-        return {'provider': self.mode, 'mode': 'real' if self.mode == 'openai' else 'deterministic test data',
-                'model': os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small') if self.mode == 'openai' else 'sha256-bag-of-words-v1',
+        return {'provider': self.mode, 'mode': 'OpenAI embedding',
+                'model': os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small'),
                 'dimensions': DIMENSIONS,
                 'space_key': self.mode + ':' + os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')}
 
@@ -57,8 +57,7 @@ class RetrievalPipeline:
                 'embedding_status': 'stored' if chunk.embedding is not None and len(chunk.embedding) else 'missing',
                 'embedding_dimension': len(chunk.embedding) if chunk.embedding is not None else None,
                 'embedding': stored.get('embedding') or {'space_key': project.embedding_provider,
-                    'mode': 'deterministic test data' if project.embedding_provider.startswith('test:') else 'legacy provenance; model not independently recorded',
-                    'model': 'sha256-bag-of-words-v1' if project.embedding_provider.startswith('test:') else project.embedding_provider},
+                    'mode': 'OpenAI embedding', 'model': project.embedding_provider},
                 'indexing_status': 'stored; exact scan (no ANN index)',
                 'metadata_origin': 'persisted at upload' if stored else 'reconstructed from legacy citation; index inferred from source order'}
 
@@ -155,7 +154,6 @@ class RetrievalPipeline:
                 artifact=db.get(Artifact,artifact_id)
                 if not artifact or artifact.project_id!=project_id:
                     raise HTTPException(404,'Report not found in this project.')
-                if (artifact.extraction or {}).get('profile'):return artifact.extraction['profile']
                 from .project_text import extractive_profile
                 chunks=db.scalars(select(Chunk).where(Chunk.project_id==project_id,Chunk.artifact_id==artifact_id))
                 return extractive_profile([{'id':c.id,'source':c.source,'text':normalize_source(c.text)['text']} for c in chunks])
@@ -222,8 +220,6 @@ class RetrievalPipeline:
                 pg_version = connection.execute(text("SELECT extversion FROM pg_extension WHERE extname='vector'")).scalar()
         desc = self.descriptor()
         warnings = []
-        if self.mode != 'openai':
-            warnings.append('Semantic embeddings are NOT active: deterministic hashed lexical test vectors are in use.')
         if self.engine.dialect.name != 'postgresql':
             warnings.append('PostgreSQL/pgvector is NOT active. Current retrieval scans vectors stored in SQLite JSON.')
         if project.embedding_provider and project.embedding_provider != desc['space_key']:

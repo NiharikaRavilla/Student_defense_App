@@ -6,7 +6,7 @@ Source: read-only snapshot of `../Code` taken December 2, 2026. `source-fingerpr
 
 **Subsequent question-quality repair:** the original copy lineage below remains accurate, but `documents.py`, `engine.py`, `providers.py`, `schemas.py`, `retrieval.py` and `sufficiency.py` have now been changed **only in this standalone app** to fix source normalization, project profiles and validated project-specific generation. See `QUESTION_QUALITY_FIX.md` for the exact changes. Authentication, audio recording/storage, transcription and the response evaluator were retained. No changes were made in `../Code`.
 
-- `backend/documents.py`, `experimental_chunking.py`: extraction, chunking, source attribution.
+- `backend/documents.py`: extraction, chunking, source attribution.
 - `backend/retrieval.py`, `retrieval_options.py`, `sufficiency.py`: project/course-scoped vector search, evidence sufficiency, grounding.
 - `backend/engine.py`: explicit LangGraph state, evaluation, coverage, follow-up policy, completion.
 - `backend/providers.py`, `schemas.py`: typed LLM/test providers and rubric contracts.

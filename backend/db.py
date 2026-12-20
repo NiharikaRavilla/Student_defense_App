@@ -44,8 +44,6 @@ class Artifact(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey('projects.id'), index=True)
     filename: Mapped[str]
     digest: Mapped[str]
-    content: Mapped[bytes]
-    extraction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Chunk(Base):

@@ -1,7 +1,6 @@
 import hashlib
 import copy
 import re
-import hmac
 import json
 import logging
 import os
@@ -9,6 +8,7 @@ import secrets
 import threading
 import time
 import uuid
+from pathlib import Path
 from functools import lru_cache
 from collections import defaultdict
 from fastapi import Depends, File, Form, HTTPException, Request, Response, UploadFile
@@ -17,10 +17,9 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from sqlalchemy import select
 from jwt import PyJWKClient, decode as jwt_decode
 from .db import AuthSession, User, Project, Interview, Artifact
-from .voice_models import Credential, Consent, VoiceTurn, AccessEvent
+from .voice_models import Consent, VoiceTurn, AccessEvent
 from .audio import PrivateLocalStore, transcription_provider, inspect_audio, decoded_signal, playable_wav, SilentAudioError, NoSpeechDetectedError
-from .file_records import upsert_conversation_turn, migrate_conversation_user_id
-from .identity_migration import rekey_cognito_user
+from .file_records import upsert_conversation_turn
 
 logger=logging.getLogger('align.voice')
 
@@ -30,34 +29,6 @@ def cognito_jwks(issuer):
 
 
 def uid(): return str(uuid.uuid4())
-
-
-def password_hash(value,salt=None):
-    salt=salt or secrets.token_hex(16)
-    return salt+':'+hashlib.scrypt(value.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
-
-
-def seed_credentials(db):
-    for name,password in [('student',os.getenv('STUDENT_PASSWORD','StudentDemo!2026'))]:
-        if not db.get(Credential,name): db.add(Credential(user_id=name,password_hash=password_hash(password)))
-
-
-class Login(BaseModel):
-    username:str=Field(min_length=1,max_length=80)
-    password:str=Field(min_length=1,max_length=200)
-
-    @field_validator('username')
-    @classmethod
-    def normalize_username(cls,value):
-        value=value.strip().lower()
-        if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,79}',value):
-            raise ValueError('Enter your ASU ID using letters, numbers, dots, underscores or hyphens.')
-        return value
-
-
-class Register(Login):
-    model_config=ConfigDict(extra='forbid')
-    confirm_password:str=Field(min_length=1,max_length=200)
 
 
 class LocalStudentStart(BaseModel):
@@ -98,7 +69,7 @@ class ConsentBody(BaseModel):
 
 
 def install_voice(app,Session,authenticated,interview_access,project_access,controller,public_interview,mutation_lock):
-    store=PrivateLocalStore(os.getenv('AUDIO_STORAGE_PATH','runtime/private-audio'))
+    store=PrivateLocalStore(str(Path(os.getenv('DATA_ROOT','runtime'))/'private-audio'))
     stt=None
     stt_lock=threading.Lock()
     attempts=defaultdict(list)
@@ -170,41 +141,9 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
         response.headers['Permissions-Policy']='microphone=(self)'
         return response
 
-    @app.post('/api/auth/login')
-    def login(body:Login,request:Request,response:Response):
-        if os.getenv('AUTH_MODE','password')!='password': raise HTTPException(404,'Password sign-in is not enabled for this deployment.')
-        throttle(request)
-        with Session.begin() as db:
-            cred=db.get(Credential,body.username)
-            stored=cred.password_hash if cred else password_hash('invalid')
-            if not cred or not hmac.compare_digest(stored,password_hash(body.password,stored.split(':')[0])):
-                raise HTTPException(401,'Incorrect username or password.')
-            u=db.get(User,cred.user_id)
-            if not u or u.role!='student': raise HTTPException(403,'Student sign-in only.')
-            return open_session(db,u,response)
-
-    @app.post('/api/auth/register',status_code=201)
-    def register(body:Register,request:Request,response:Response):
-        if os.getenv('AUTH_MODE','password')!='password': raise HTTPException(404,'Password registration is not enabled for this deployment.')
-        throttle(request)
-        if body.password!=body.confirm_password:
-            raise HTTPException(422,'Passwords do not match.')
-        with mutation_lock,Session.begin() as db:
-            if db.get(User,body.username):
-                raise HTTPException(409,'An account already exists for this ASU ID. Sign in with its password.')
-            template=db.get(Project,'assigned-project')
-            if not template: raise HTTPException(409,'The local student workspace is not ready. Restart the local app and try again.')
-            user=User(id=body.username,name=body.username,role='student')
-            db.add(user);db.flush()
-            db.add(Credential(user_id=user.id,password_hash=password_hash(body.password)))
-            # Each new account gets its own submission and evidence index. Never share another student's artifacts.
-            db.add(Project(id=uid(),title='My NLP project defense',course_id=template.course_id,
-                student_id=user.id,rubric=[],profile={}))
-            return open_session(db,user,response,'student_registered')
-
     @app.post('/api/auth/local-session',status_code=200)
     def local_student_session(body:LocalStudentStart,request:Request,response:Response):
-        if os.getenv('AUTH_MODE','password')!='local_identity': raise HTTPException(404,'Local identity entry is not enabled for this deployment.')
+        if os.getenv('AUTH_MODE','local_identity')!='local_identity': raise HTTPException(404,'Local identity entry is not enabled for this deployment.')
         if not body.accepted: raise HTTPException(422,'Accept the consent notice to continue.')
         throttle(request)
         with mutation_lock,Session.begin() as db:
@@ -294,7 +233,6 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
             return {'email':email,'needs_consent':True}
         if not body.accepted:
             raise HTTPException(422,'Accept the consent notice to continue.')
-        moved_from=None
         with mutation_lock,Session.begin() as db:
             template=db.get(Project,'assigned-project')
             if not template: raise HTTPException(409,'The student workspace is not ready. Restart the app and try again.')
@@ -311,13 +249,7 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                 raise HTTPException(403,'This account cannot access the student app.')
             else:
                 if user.id!=body.student_id:
-                    if db.get(Consent,user.id):
-                        raise HTTPException(409,'That student ID does not match this Cognito account.')
-                    try:
-                        moved_from=user.id
-                        user=rekey_cognito_user(db,user,body.student_id)
-                    except ValueError as exc:
-                        raise HTTPException(409,str(exc)) from exc
+                    raise HTTPException(409,'That student ID does not match this Cognito account.')
                 user.email=email
                 user.name=body.student_id
             if not db.scalar(select(Project.id).where(Project.student_id==user.id).limit(1)):
@@ -328,8 +260,6 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
             event(db,user,user.id,'synthetic_voice_consent')
             result=open_session(db,user,response,'cognito_sign_in')
             result.update({'email':user.email,'consented':True})
-        if moved_from:
-            migrate_conversation_user_id(moved_from,body.student_id)
         return result
 
     @app.post('/api/voice/logout')
@@ -343,26 +273,19 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
 
     @app.get('/api/voice/config')
     def config(user=Depends(authenticated)):
-        return {'synthetic_only':True,'stt':os.getenv('STT_PROVIDER','synthetic'),'tts':os.getenv('TTS_PROVIDER','browser'),'retention_days':int(os.getenv('AUDIO_RETENTION_DAYS','30'))}
+        return {'synthetic_only':True,'stt':os.getenv('STT_PROVIDER','synthetic'),'tts':os.getenv('TTS_PROVIDER','browser')}
 
     @app.post('/api/voice/consent')
     def consent(body:ConsentBody,user=Depends(authenticated)):
         if not body.accepted: raise HTTPException(422,'Recording authorization is required.')
         if os.getenv('AUTH_MODE')=='cognito' and not body.student_id:
             raise HTTPException(422,'Enter your student ID to continue.')
-        moved_from=None
         with Session.begin() as db:
             stored_user=db.get(User,user.id)
             if body.student_id:
                 if os.getenv('AUTH_MODE')=='cognito' and stored_user.cognito_sub:
                     if stored_user.id!=body.student_id:
-                        if db.get(Consent,stored_user.id):
-                            raise HTTPException(409,'That student ID does not match this Cognito account.')
-                        moved_from=stored_user.id
-                        try:
-                            stored_user=rekey_cognito_user(db,stored_user,body.student_id)
-                        except ValueError as exc:
-                            raise HTTPException(409,str(exc)) from exc
+                        raise HTTPException(409,'That student ID does not match this Cognito account.')
                     stored_user.name=body.student_id
                 elif stored_user.id==body.student_id:
                     stored_user.name=body.student_id
@@ -370,8 +293,6 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                 db.add(Consent(user_id=stored_user.id,granted_at=time.time(),notice_version='synthetic-voice-v1'))
             event(db,stored_user,stored_user.id,'synthetic_voice_consent')
             response={'accepted':True,'id':stored_user.id,'name':stored_user.name,'email':stored_user.email}
-        if moved_from:
-            migrate_conversation_user_id(moved_from,response['id'])
         return response
 
     def serialize(t,user):

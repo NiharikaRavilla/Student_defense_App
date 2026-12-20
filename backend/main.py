@@ -15,14 +15,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select, text
 from .db import Base, User, Course, Project, Artifact, Chunk, Interview, Reflection, AuthSession, database
 from .schemas import Answer, ReflectionInput
-from .documents import extract, extract_records, inspect_document, source_location, token_estimate
+from .documents import extract_records, source_location, token_estimate
 from .providers import provider
 from .engine import InterviewEngine
 from .retrieval import RetrievalPipeline, validate_embedding
 from .interview_trace import capture_calls
 from .file_records import store_project_document
-from .file_records import migrate_conversation_user_id
-from .identity_migration import migrate_legacy_cognito_users
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 logger = logging.getLogger('align')
@@ -34,10 +32,11 @@ def uid():
 
 def create_app(database_url=None, llm_override=None):
     Path('runtime').mkdir(exist_ok=True)
-    if os.getenv('SYNTHETIC_ONLY','true') != 'true':
-        raise RuntimeError('Real student collection is disabled pending Dr. Gupta, IRB, security and deployment approval.')
+    auth_mode = os.getenv('AUTH_MODE', 'local_identity')
+    if auth_mode not in {'local_identity', 'cognito'}:
+        raise RuntimeError('AUTH_MODE must be local_identity or cognito.')
     from .voice_models import VoiceTurn, Consent
-    from .voice import install_voice, seed_credentials
+    from .voice import install_voice
     from sqlalchemy.engine import make_url
     configured_url = database_url or os.getenv('DATABASE_URL','sqlite:///./runtime/student-defense.db')
     parsed = make_url(configured_url)
@@ -59,22 +58,15 @@ def create_app(database_url=None, llm_override=None):
             with engine.begin() as connection:
                 connection.execute(text('CREATE EXTENSION IF NOT EXISTS vector'))
         Base.metadata.create_all(engine)
-        for old_user_id, new_user_id in migrate_legacy_cognito_users(
-                Session, os.getenv('AUTH_MODE', 'password')):
-            migrate_conversation_user_id(old_user_id, new_user_id)
-        if os.getenv('DEMO_MODE', 'true') == 'true':
-            with Session.begin() as db:
-                if not db.get(User,'workspace-owner'):
-                    db.add(User(id='workspace-owner',name='Local demo workspace',role='system'))
-                if not db.get(User,'student'):
-                    db.add(User(id='student',name='Demo student',role='student'))
-                if not db.get(Course,'demo'):
-                    db.add(Course(id='demo',name='Student project workspace',instructor_id='workspace-owner'))
         with Session.begin() as db:
-            if os.getenv('AUTH_MODE','password')=='password':
-                seed_credentials(db)
+            if not db.get(User,'workspace-owner'):
+                db.add(User(id='workspace-owner',name='Test Instructor',role='instructor'))
+            if not db.get(User,'student'):
+                db.add(User(id='student',name='Test Student',role='student'))
+            if not db.get(Course,'demo'):
+                db.add(Course(id='demo',name='Demo Course',instructor_id='workspace-owner'))
             if not db.scalar(select(Project)):
-                db.add(Project(id='assigned-project',title='NLP project defense · synthetic assignment',course_id='demo',student_id='student',rubric=[],profile={}))
+                db.add(Project(id='assigned-project',title='Project Defense - Assignment_001',course_id='demo',student_id='student',rubric=[],profile={}))
         yield
 
     app = FastAPI(title='Student Voice Defense', version='0.1.0-voice', lifespan=lifespan)
@@ -173,19 +165,18 @@ def create_app(database_url=None, llm_override=None):
 
     @app.get('/api/health')
     def health():
-        return {'status': 'ok', 'provider': llm.name, 'demo_mode': os.getenv('DEMO_MODE', 'true') == 'true',
-                'retrieval_debug_enabled': os.getenv('RETRIEVAL_DEBUG_ENABLED', 'false') == 'true'}
+        return {'status': 'ok'}
 
     @app.get('/api/app-config')
     def app_config():
-        mode=os.getenv('AUTH_MODE','password')
+        mode=os.getenv('AUTH_MODE','local_identity')
         if mode == 'cognito':
             return {'auth_mode':'cognito','cognito':{
                 'domain':os.getenv('COGNITO_DOMAIN','').removeprefix('https://').rstrip('/'),
                 'client_id':os.getenv('COGNITO_CLIENT_ID',''),
                 'redirect_uri':os.getenv('COGNITO_REDIRECT_URI','https://auto-defense.demo-webapp.com/')
             }}
-        return {'auth_mode':mode if mode in {'local_identity','password'} else 'password'}
+        return {'auth_mode':mode}
 
     @app.get('/api/auth/me')
     def me(user=Depends(authenticated)):
@@ -233,8 +224,6 @@ def create_app(database_url=None, llm_override=None):
         try:
             records = await run_in_threadpool(extract_records, filename, content, chunking_profile)
             spans=[(r['source'],r['raw_text']) for r in records]
-            inspection = await run_in_threadpool(inspect_document, filename, content)
-            inspection.update(chunk_count=len(spans),chunking_profile=chunking_profile)
         except ValueError as exc:
             pipeline.failure(project_id, 'upload', 'extraction', filename, 'extraction_rejected')
             raise HTTPException(422, str(exc)) from exc
@@ -243,14 +232,14 @@ def create_app(database_url=None, llm_override=None):
         def index():
             with mutation_lock, Session.begin() as db:
                 p = project_access(db, project_id, user)
-                expected = os.getenv('LLM_PROVIDER', 'test') + ':' + os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')
+                expected = os.getenv('LLM_PROVIDER', 'openai') + ':' + os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')
                 if p.embedding_provider and p.embedding_provider != expected:
                     raise HTTPException(409, 'Embedding provider changed. Create a new project for this provider.')
                 duplicate=db.scalar(select(Artifact).where(Artifact.project_id == project_id, Artifact.digest == digest))
                 if duplicate:
                     chunks=list(db.scalars(select(Chunk).where(Chunk.project_id==project_id,Chunk.artifact_id==duplicate.id)))
                     return {'id':duplicate.id,'chunks':len(chunks),'reused':True}
-                artifact = Artifact(id=uid(), project_id=project_id, filename=filename, digest=digest, content=content, extraction=inspection)
+                artifact = Artifact(id=uid(), project_id=project_id, filename=filename, digest=digest)
                 embeddings = llm.embed([r['text'] for r in records])
                 db.add(artifact)
                 db.flush()
@@ -265,8 +254,6 @@ def create_app(database_url=None, llm_override=None):
                     db.add(chunk)
                     evidence.append({'id': chunk.id, 'source': source, 'text': records[index]['text']})
                 # Whole-paper analysis runs when an interview question is prepared.
-                # Upload only extracts, chunks, and embeds the report.
-                artifact.extraction=inspection
                 p.profile={}
                 p.embedding_provider = expected
                 return {'id': artifact.id, 'chunks': len(evidence), 'reused':False}

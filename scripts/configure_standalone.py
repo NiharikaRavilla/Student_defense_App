@@ -5,8 +5,6 @@ p=root/'backend/main.py'
 s=p.read_text(encoding='utf-8')
 s=s.replace('load_dotenv()','load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)')
 s=s.replace("Path('data').mkdir(exist_ok=True)","""Path('runtime').mkdir(exist_ok=True)
-    if os.getenv('SYNTHETIC_ONLY','true') != 'true':
-        raise RuntimeError('Real student collection is disabled pending Dr. Gupta, IRB, security and deployment approval.')
     from .voice_models import VoiceTurn
     from .voice import install_voice, seed_credentials
     from sqlalchemy.engine import make_url

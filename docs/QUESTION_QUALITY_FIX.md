@@ -83,17 +83,5 @@ Every method, number and limitation in these examples comes from the **synthetic
 
 Do not re-upload an identical file into the same old project and expect its existing vector records to change; duplicate uploads are deliberately rejected. Use a new synthetic assignment/account for the clean comparison. Real student deployment approval requirements are unchanged.
 
-Reproduce locally without paid calls:
-
-```powershell
-cd 'D:\OPT_Project\AI Interviewer\Student_Defense_App'
-.\.venv\Scripts\python -m pytest backend/tests -q
-.\.venv\Scripts\python -m scripts.question_quality_demo
-.\.venv\Scripts\python -m scripts.demo
-.\.venv\Scripts\python scripts/verify_original.py
-cd frontend
-npm.cmd test
-npm.cmd run build
-```
 
 No paid OpenAI calls were made. Real-provider prompting/grounding changes have not been live-evaluated here. Independent faculty judgment remains the reference for technical and educational question quality; the automated tests establish these software checks and synthetic behavior, not classroom validity.
