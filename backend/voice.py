@@ -273,7 +273,7 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
 
     @app.get('/api/voice/config')
     def config(user=Depends(authenticated)):
-        return {'synthetic_only':True,'stt':os.getenv('STT_PROVIDER','synthetic'),'tts':os.getenv('TTS_PROVIDER','browser')}
+        return {'stt':os.getenv('STT_PROVIDER','whisper'),'tts':os.getenv('TTS_PROVIDER','browser')}
 
     @app.post('/api/voice/consent')
     def consent(body:ConsentBody,user=Depends(authenticated)):
@@ -399,7 +399,8 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
             if not transcript:
                 with Session.begin() as db:
                     turn=db.get(VoiceTurn,turn_id); turn.status='transcribing'; turn.error_code=''
-                    turn.stt_provider=os.getenv('STT_PROVIDER','synthetic');turn.stt_model=os.getenv('WHISPER_MODEL','base.en') if turn.stt_provider=='whisper' else 'pcm-tone-fixture-v1'
+                    turn.stt_provider=os.getenv('STT_PROVIDER','whisper')
+                    turn.stt_model=os.getenv('STT_MODEL','base.en' if turn.stt_provider=='whisper' else 'gpt-transcribe')
                 try:
                     stage='initialization'
                     with stt_lock:
@@ -407,15 +408,18 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                         stage='transcription'
                         transcript=stt.transcribe(data,turn.mime_type)
                     if not transcript.strip(): raise ValueError('Empty transcript')
-                    import importlib.metadata
-                    version=importlib.metadata.version('faster-whisper') if stt.name=='faster-whisper-local' else '1'
+                    version=''
+                    if stt.name=='faster-whisper-local':
+                        import importlib.metadata
+                        version=' / '+importlib.metadata.version('faster-whisper')
                     with Session.begin() as db:
-                        turn=db.get(VoiceTurn,turn_id); turn.transcript=transcript; turn.stt_provider=stt.name; turn.stt_model=stt.model+' / '+version; turn.status='transcribed'
+                        turn=db.get(VoiceTurn,turn_id); turn.transcript=transcript; turn.stt_provider=stt.name; turn.stt_model=stt.model+version; turn.status='transcribed'
                         turn.result={**turn.result,'transcribed_at':time.time()}
                 except Exception as exc:
                     silence=isinstance(exc,SilentAudioError)
                     unclear=isinstance(exc,NoSpeechDetectedError)
-                    logger.exception('Local transcription failed: turn=%s stage=%s',turn_id,stage)
+                    logger.exception('Transcription failed: provider=%s turn=%s stage=%s',
+                        os.getenv('STT_PROVIDER','whisper'),turn_id,stage)
                     with Session.begin() as db:
                         turn=db.get(VoiceTurn,turn_id);turn.status='transcription_failed'
                         turn.error_code='silent_audio_retained' if silence else 'no_clear_speech_audio_retained' if unclear else 'stt_initialization_failed_audio_retained' if stage=='initialization' else 'transcription_failed_audio_retained'
@@ -425,7 +429,8 @@ def install_voice(app,Session,authenticated,interview_access,project_access,cont
                         event(db,user,turn.id,'silent_audio_detected' if silence else 'transcription_failed')
                     message=('Your recording contains no microphone signal. It is saved, but there is no speech to transcribe. Check the input meter, select the correct microphone, and retake this answer.' if silence else
                         f'No clear speech was detected in this {exc.signal["duration"]:.1f}-second recording. Your audio is retained. Play it back, then retake with a complete spoken answer.' if unclear else
-                        'Local speech recognition could not start. Your audio is saved. Check the server traceback and the cached Whisper model, then retry saved audio processing.' if stage=='initialization' else
+                        ('OpenAI transcription could not start. Your audio is saved. Check the server API key and transcription settings, then retry.' if os.getenv('STT_PROVIDER')=='openai' else
+                         'Local speech recognition could not start. Your audio is saved. Check the server traceback and cached Whisper model, then retry saved audio processing.') if stage=='initialization' else
                         'Transcription failed. Audio is retained. Retry saved audio processing.')
                     raise HTTPException(422,message)
             with Session.begin() as db:

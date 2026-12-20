@@ -68,31 +68,12 @@ class PrivateLocalStore:
     def delete(self,key): self.path(key).unlink(missing_ok=True)
 
 
-class SyntheticSTT:
-    name='synthetic-test'
-    model='pcm-tone-fixture-v1'
-    def transcribe(self,data,mime):
-        """Decode deterministic PCM fixtures; real microphone audio is deliberately rejected."""
-        with wave.open(io.BytesIO(data),'rb') as wav:
-            if wav.getsampwidth()!=2 or wav.getnchannels()!=1:
-                raise ValueError('Synthetic WAV only')
-            signal=wav.readframes(min(100,wav.getnframes()))
-        if len(signal)<2:
-            raise ValueError('No audio')
-        marker=int.from_bytes(signal[:2],'little',signed=True)
-        if marker==1200:
-            return 'The transformer was better.'
-        if marker==2400:
-            return 'The comparison supports this decision because both models used the same held out evaluation data. However the baseline result and transformer evidence cannot establish universal superiority because domain shift affects the input distribution and uncertainty was not quantified in this experiment.'
-        raise ValueError('Real recording requires STT_PROVIDER=whisper. Test adapter accepts synthetic fixtures only.')
-
-
 class WhisperSTT:
     name='faster-whisper-local'
     def __init__(self):
         from faster_whisper import WhisperModel
-        self.model=os.getenv('WHISPER_MODEL','base.en')
-        self.engine=WhisperModel(self.model,device=os.getenv('WHISPER_DEVICE','cpu'),compute_type='int8',
+        self.model=os.getenv('STT_MODEL','base.en')
+        self.engine=WhisperModel(self.model,device=os.getenv('STT_DEVICE','cpu'),compute_type='int8',
             download_root=str(Path('runtime/models').resolve()),local_files_only=True)
 
     def transcribe(self,data,mime):
@@ -115,11 +96,36 @@ class WhisperSTT:
         return text
 
 
+class OpenAITranscriptionSTT:
+    name='openai-transcription-api'
+
+    def __init__(self):
+        if not os.getenv('OPENAI_API_KEY'):
+            raise RuntimeError('OpenAI transcription requires a server-side API key.')
+        from openai import OpenAI
+        self.model=os.getenv('STT_MODEL','gpt-transcribe')
+        self.client=OpenAI(timeout=60,max_retries=0)
+
+    def transcribe(self,data,mime):
+        mime=mime.split(';',1)[0].strip().lower()
+        extensions={'audio/webm':'webm','audio/ogg':'ogg','audio/wav':'wav',
+                    'audio/x-wav':'wav','audio/mp4':'mp4'}
+        extension=extensions.get(mime)
+        if not extension:
+            raise ValueError('Unsupported audio format for OpenAI transcription.')
+        response=self.client.audio.transcriptions.create(
+            model=self.model,file=(f'recording.{extension}',data,mime))
+        transcript=(getattr(response,'text','') or '').strip()
+        if not transcript:
+            raise ValueError('The transcription API returned an empty transcript.')
+        return transcript
+
+
 def transcription_provider():
-    selected=os.getenv('STT_PROVIDER','synthetic')
-    if selected=='synthetic': return SyntheticSTT()
+    selected=os.getenv('STT_PROVIDER','whisper')
     if selected=='whisper': return WhisperSTT()
-    raise RuntimeError('STT_PROVIDER must be synthetic or whisper; no external transcription is configured.')
+    if selected=='openai': return OpenAITranscriptionSTT()
+    raise RuntimeError('STT_PROVIDER must be whisper or openai.')
 
 
 def inspect_audio(data,mime):

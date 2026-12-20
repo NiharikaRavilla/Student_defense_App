@@ -7,11 +7,7 @@ git clone https://github.com/NiharikaRavilla/Student_defense_App.git
 cd Student_defense_App
 ```
 
-Then follow **Fresh installation** below, using your clone directory in place of the original workspace path. Local credentials, student records, recordings, model weights and installed dependencies are excluded from Git. Assessment selection, six-answer completion and resume behavior are documented in [ASSESSMENT_FLOW_FIX.md](docs/ASSESSMENT_FLOW_FIX.md).
-
-Audio troubleshooting: [silent-recording diagnosis, playback repair and resuming a failed answer](docs/AUDIO_REPAIR.md). The recorder now provides microphone selection, a live input meter, WAV preview and an explicit Play button. Failed transcriptions can be retaken without deleting prior audio; silent recordings are never converted into invented answers.
-
-Question-generation quality repair: [root cause, fixes, synthetic before/after examples and new-upload testing instructions](docs/QUESTION_QUALITY_FIX.md). New questions pass source, wording, length, duplication and grounding checks. Insufficient context pauses for faculty review instead of showing a generic passage-analysis prompt. Existing historical records are preserved.
+Then follow **Fresh installation** below, using your clone directory in place of the original workspace path. Local credentials, student records, recordings, model weights and installed dependencies are excluded from Git.
 
 This is a separate application at `D:\OPT_Project\AI Interviewer\Student_Defense_App`. It does not import Python modules from, share a database with, or write to the existing `Code` application. Its frontend development proxy targets **8010**, never the original app on 8000.
 
@@ -33,8 +29,8 @@ In local mode, the app opens on the consent page. Enter a student ID and email, 
 
 ## Show the voice workflow
 
-1. Enter a student ID and email on the consent page, then accept the notice. Use synthetic project material.
-2. Open **NLP project defense · synthetic assignment**. Upload `examples/synthetic_nlp_report.md`. Wait for indexing.
+1. Enter a student ID and email on the consent page, then accept the notice.
+2. Open the project defense workspace, upload a project report, and wait for indexing.
 3. Select **Begin / resume voice defense**. Read the displayed question and listen. If autoplay is blocked, select **Replay Question**. Mute is available; readable question text is always present.
 4. Select **Start Recording** and explicitly allow microphone access. Answer verbally. Question speech is cancelled and allowed to settle before recording starts.
 5. Select **Stop Recording**. Listen to the preview, optionally retake, then select **Submit Audio Answer**. No written interview answer is requested or accepted.
@@ -45,14 +41,13 @@ If processing fails, the audio remains saved. Reload/open the session and select
 
 ## What is real and what is synthetic
 
-- Default **STT_PROVIDER=whisper** runs actual Faster-Whisper `base.en` on the local CPU with INT8. No transcription API or API key is required. The model is downloaded in an explicit setup step; runtime loading uses `local_files_only=True`.
+- Local mode uses **STT_PROVIDER=whisper**, **STT_MODEL=base.en**, and **STT_DEVICE=cpu** for Faster-Whisper. Deployment uses **STT_PROVIDER=openai** and **STT_MODEL=gpt-transcribe**; it sends each saved recording to OpenAI’s file-transcription API using the server-side `OPENAI_API_KEY`.
 - **LLM_PROVIDER=openai** is required for document analysis, question drafting, grounding verification, answer evaluation and embeddings. Provide a server-side `OPENAI_API_KEY`; there is no deterministic application fallback. Project text and student transcripts are sent to OpenAI for these calls.
-- `STT_PROVIDER=synthetic` is for automated fixtures only. It decodes marker WAV fixtures, not human speech, and deliberately rejects ordinary microphone recordings. Do not use that setting for a spoken demo.
-- Local Whisper transcription remains on the server. OpenAI LLM calls are used for the interview workflow and may incur API charges.
+- Local Whisper transcription runs on the server. Deployment transcription and the LLM interview calls use OpenAI and may incur API charges.
 
 ## Fresh installation
 
-Docker Desktop, Node/npm, a microphone, and an up-to-date browser are required to run the local Compose setup. Python 3.11+ is only needed for host-side development tools and tests. Microphone capture works on localhost; use **HTTPS** anywhere else.
+Docker Desktop, Node/npm, a microphone, and an up-to-date browser are required to run the local Compose setup. Python 3.11+ is only needed for host-side development tools. Microphone capture works on localhost; use **HTTPS** anywhere else.
 
 ```powershell
 cd 'D:\OPT_Project\AI Interviewer\Student_Defense_App'
@@ -66,7 +61,7 @@ docker compose run --rm app python scripts/download_model.py
 .\start.cmd
 ```
 
-`scripts/download_model.py` downloads free model weights into `runtime/models`. It is the only intentional model-download step. Model weights, audio, transcripts, cookies, and databases are not committed. CPU transcription speed depends on hardware and answer length; no real-time latency guarantee is made.
+For local Whisper, `scripts/download_model.py` downloads model weights into `runtime/models`; deployment transcription uses the OpenAI API and does not need those weights. Model weights, audio, transcripts, cookies, and databases are not committed. CPU transcription speed depends on hardware and answer length; no real-time latency guarantee is made.
 
 For development, `npm.cmd run dev` in `frontend` serves port 5174 and proxies this app's API on 8010. On Linux/macOS use `.venv/bin/python`, `npm`, and `cp` equivalents. Browser synthesis is configurable with `TTS_PROVIDER=browser` or `none`; it prefers an installed local English voice. Browser/OS voice availability and whether a selected voice uses a network service vary. Choose an installed local voice for a local-only deployment; speech failure leaves readable text and Replay controls.
 
@@ -78,13 +73,7 @@ Use `.env.local.example` to prepare `.env.local` for local Compose. `start.cmd` 
 
 Raw audio is **not stored in database rows**. `PrivateLocalStore` implements the storage adapter protocol with generated keys under `runtime/private-audio`; there is no public static mount. Only authorized owners and course faculty can stream recordings. Browser cookies authorize protected audio requests. Audio reads, transcript reads, consent, evaluation, flags and deletion create access events. Restrict the runtime directory using your OS account/NTFS permissions; the app uses restrictive POSIX modes where supported. This is not a substitute for institutionally reviewed encrypted storage, key management and production identity.
 
-Limits: decoded audio 0.1–300 seconds, 20 MB per answer; file headers/decoding are checked. Supported browser containers include WebM/Opus, Ogg, MP4 and WAV. Storage retention defaults to 30 days. Schedule this command daily through Task Scheduler/cron:
-
-```powershell
-.\.venv\Scripts\python -m scripts.retention
-```
-
-It deletes expired **audio**, retaining transcripts/history for authorized review, and logs the deletion. Authorized users may also `DELETE /api/voice/turns/{id}/audio`. Broader transcript/database retention and deletion must be set by institutional policy before pilot use; no research export is enabled in the voice API. The copied faculty-review export is an instructor-only operational review export, not a de-identified research dataset. Audio files are not publicly accessible; backups must follow the same restrictions.
+Limits: decoded audio 0.1 to 300 seconds, 20 MB per answer; file headers and decoding are checked. Supported browser containers include WebM/Opus, Ogg, MP4 and WAV. Audio is not automatically expired; authorized users can delete a recording through the API. Broader transcript/database retention and deletion must be set by institutional policy before pilot use. Audio files are not publicly accessible; backups must follow the same restrictions.
 
 ## Boundaries and next checks
 
@@ -92,4 +81,4 @@ Run **one backend worker**: mutation and model locks serialize processing. Backg
 
 The browser has no typed-answer controls and the standalone backend removes the old written-answer, role-switch login, reflection-writing and manual-finish endpoints. Review flags are text metadata, not editable transcripts. Faculty retain grading authority.
 
-See [reuse map](docs/REUSE.md) and [verification record](docs/VERIFICATION.md). The original app is untouched; verify its 169 source/configuration/database fingerprints with the command above.
+\n
